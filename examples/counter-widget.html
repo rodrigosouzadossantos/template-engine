@@ -1,0 +1,76 @@
+<template data-component="counter-widget">
+  <style>
+    :host {
+      display: block;
+      width: 100%;
+    }
+
+    .counter {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: .8rem;
+      padding: 1.2rem;
+      border: 1px solid #292d3a;
+      border-radius: 9px;
+      background: #13161f;
+    }
+
+    button {
+      width: 38px;
+      height: 38px;
+      border: 1px solid #303544;
+      border-radius: 7px;
+      background: #1a1d26;
+      color: #f0a030;
+      cursor: pointer;
+      font-size: 1.1rem;
+      font-weight: 700;
+    }
+
+    button:hover {
+      background: #222633;
+    }
+
+    .count {
+      min-width: 50px;
+      text-align: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1rem;
+    }
+  </style>
+
+  <div class="counter">
+    <button type="button" @click="decrement">−</button>
+    <span class="count" data-spot="count"></span>
+    <button type="button" @click="increment">+</button>
+  </div>
+
+  <script data-script>
+    function onMount() {
+      const { count } = this.getProps();
+ 
+      if (typeof count !== 'number') {
+        this.setProps({ count: 0 });
+      }
+    }
+ 
+    function increment() {
+    console.log('increment')
+      const { count = 0 } = this.getProps();
+      const nextCount = Number(count) + 1;
+ 
+      this.setProps({ count: nextCount });
+      this.emit('change', { count: nextCount });
+    }
+ 
+    function decrement() {
+    console.log('decrement')
+      const { count = 0 } = this.getProps();
+      const nextCount = Number(count) - 1;
+ 
+      this.setProps({ count: nextCount });
+      this.emit('change', { count: nextCount });
+    }
+  </script>
+</template>

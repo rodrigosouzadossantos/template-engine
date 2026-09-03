@@ -1,0 +1,186 @@
+<template data-component="html-box">
+  <style>
+    :host {
+      display: block;
+      width: 100%;
+      margin: 1.25rem 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    .code-container {
+      position: relative;
+      background: #0b0d13;
+      border: 1px solid #1e2330;
+      border-radius: 8px;
+      padding: 1.2rem 1.4rem;
+      overflow-x: auto;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+    }
+
+    pre {
+      margin: 0;
+      padding: 0;
+      font-size: 0.85rem;
+      line-height: 1.6;
+      color: #e6edf3;
+      white-space: pre;
+    }
+
+    /* Target Theme Colors */
+    .tag {
+      color: #e06c75; /* Red / Coral for tag names */
+    }
+
+    .bracket {
+      color: #e06c75;
+    }
+
+    .attr-name {
+      color: #d19a66; /* Amber / Orange for attribute keys */
+    }
+
+    .attr-val {
+      color: #98c379; /* Green for attribute values */
+    }
+
+    .text-node {
+      color: #e6edf3;
+    }
+  </style>
+
+  <div class="code-container">
+    <pre><code data-ref="output"></code></pre>
+  </div>
+
+  <script data-script>
+    function onMount() {
+      var output = this.refs.output;
+      if (!output) return;
+
+      var lines = [];
+      var nodes = Array.from(this.childNodes);
+
+      for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        if (node.nodeType === 1) {
+          lines.push(this.formatNode(node, 0));
+        }
+      }
+
+      output.innerHTML = lines.join('\n').trim();
+    }
+
+    function escapeHTML(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .split('&').join('&amp;')
+        .split('<').join('&lt;')
+        .split('>').join('&gt;')
+        .split('"').join('&quot;')
+        .split("'").join('&#039;');
+    }
+
+    function formatNode(el, depth) {
+      var indent = '  '.repeat(depth);
+      var attrIndent = '  '.repeat(depth + 1);
+      var tagName = el.tagName.toLowerCase();
+
+      var openTag = indent
+        + '<span class="bracket">&lt;</span>'
+        + '<span class="tag">'
+        + tagName
+        + '</span>';
+
+      var attrs = Array.from(el.attributes || []);
+
+      // Format attributes
+      if (attrs.length > 1) {
+        var attrStrings = [];
+        for (var i = 0; i < attrs.length; i++) {
+          var a = attrs[i];
+          attrStrings.push(
+            attrIndent
+            + '<span class="attr-name">'
+            + this.escapeHTML(a.name)
+            + '</span>=<span class="attr-val">"'
+            + this.escapeHTML(a.value)
+            + '"</span>'
+          );
+        }
+        openTag += '\n' + attrStrings.join('\n')
+          + '\n' + indent
+          + '<span class="bracket">&gt;</span>';
+      } else if (attrs.length === 1) {
+        var aSingle = attrs[0];
+        openTag += ' <span class="attr-name">'
+          + this.escapeHTML(aSingle.name)
+          + '</span>=<span class="attr-val">"'
+          + this.escapeHTML(aSingle.value)
+          + '"</span><span class="bracket">&gt;</span>';
+      } else {
+        openTag += '<span class="bracket">&gt;</span>';
+      }
+
+      // Check children
+      var childElements = [];
+      var textParts = [];
+
+      for (var c = 0; c < el.childNodes.length; c++) {
+        var child = el.childNodes[c];
+        if (child.nodeType === 1) {
+          childElements.push(child);
+        } else if (child.nodeType === 3) {
+          var trimmed = child.textContent.trim();
+          if (trimmed.length > 0) {
+            textParts.push(trimmed);
+          }
+        }
+      }
+
+      var closeTag = '\n' + indent
+        + '<span class="bracket">&lt;/</span>'
+        + '<span class="tag">'
+        + tagName
+        + '</span>'
+        + '<span class="bracket">&gt;</span>';
+
+      // Elements with nested child tags
+      if (childElements.length > 0) {
+        var innerHTML = [];
+        for (var j = 0; j < childElements.length; j++) {
+          innerHTML.push(
+            this.formatNode(
+              childElements[j],
+              depth + 1
+            )
+          );
+        }
+        return openTag + '\n' + innerHTML.join('\n') + closeTag;
+      }
+
+      // Leaf elements with simple text content
+      if (textParts.length > 0) {
+        var text = textParts.join(' ');
+        if (attrs.length > 1) {
+          return openTag + '\n'
+            + attrIndent
+            + '<span class="text-node">'
+            + this.escapeHTML(text)
+            + '</span>'
+            + closeTag;
+        }
+        return openTag
+          + '<span class="text-node">'
+          + this.escapeHTML(text)
+          + '</span>'
+          + '<span class="bracket">&lt;/</span>'
+          + '<span class="tag">'
+          + tagName
+          + '</span>'
+          + '<span class="bracket">&gt;</span>';
+      }
+
+      return openTag + closeTag;
+    }
+  </script>
+</template>

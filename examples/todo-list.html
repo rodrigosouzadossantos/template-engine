@@ -1,0 +1,219 @@
+<template data-component="todo-list">
+  <style>
+    :host {
+      display: block;
+      width: 100%;
+    }
+
+    .todo {
+      border: 1px solid #292d3a;
+      border-radius: 9px;
+      background: #13161f;
+      padding: 1rem;
+    }
+
+    .form {
+      display: flex;
+      gap: .5rem;
+      margin-bottom: .9rem;
+    }
+
+    /*input {
+      flex: 1;
+      min-width: 0;
+      border: 1px solid #303544;
+      border-radius: 6px;
+      padding: .6rem .7rem;
+      background: #0b0d13;
+      color: #e4e6ed;
+      outline: none;
+    }*/
+
+    button {
+      border: 1px solid #303544;
+      border-radius: 6px;
+      background: #1a1d26;
+      color: #f0a030;
+      cursor: pointer;
+      padding: .55rem .75rem;
+    }
+
+    ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: .4rem;
+    }
+
+    /*li {
+      display: flex;
+      align-items: center;
+      gap: .6rem;
+      padding: .55rem .65rem;
+      border: 1px solid #202330;
+      border-radius: 6px;
+      background: #10131a;
+    }*/
+
+li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid #202330;
+  border-radius: 6px;
+  background: #10131a;
+}
+
+input[type="checkbox"] {
+  flex-shrink: 0;
+  margin: 0;
+  cursor: pointer;
+  accent-color: #3b82f6; /* matches the blue checkbox theme */
+}
+
+.text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.85rem;
+  color: #e4e6ed;
+}
+
+input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #303544;
+  border-radius: 6px;
+  padding: .6rem .7rem;
+  background: #0b0d13;
+  color: #e4e6ed;
+  outline: none;
+}
+
+li button {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0.2rem 0.55rem;
+  line-height: 1;
+}
+
+    .text {
+      flex: 1;
+      min-width: 0;
+      font-size: .8rem;
+    }
+
+    .done {
+      color: #646b7d;
+      text-decoration: line-through;
+    }
+
+    .empty {
+      color: #646b7d;
+      font-size: .8rem;
+      padding: .75rem 0;
+      text-align: center;
+    }
+  </style>
+
+  <div class="todo">
+    <div class="form">
+      <input
+        data-ref="input"
+        type="text"
+        placeholder="Add a task..."
+        @keydown="handleKeydown(event)"
+      >
+      <button type="button" @click="add">Add</button>
+    </div>
+
+    <ul>
+      <li data-for="(item, index) in items">
+        <input
+          type="checkbox"
+          :checked="item.done"
+          @change="toggle(index)"
+        >
+
+        <span
+          class="text"
+          :class="item.done ? 'done' : ''"
+          data-spot="item.text"></span>
+
+        <button type="button" @click="remove(index)">
+          ×
+        </button>
+      </li>
+    </ul>
+
+    <div
+      class="empty"
+      data-if="!items || items.length === 0"
+    >
+      No tasks yet.
+    </div>
+  </div>
+
+  <script data-script>
+    function onMount() {
+      if (!Array.isArray(this._props.items)) {
+        this.setProps({
+          items: [
+            { text: 'Buy milk', done: false },
+            { text: 'Review component API', done: true }
+          ]
+        });
+      }
+    }
+
+    function add() {
+      const input = this.refs.input;
+      const text = input.value.trim();
+
+      if (!text) return;
+
+      const items = Array.isArray(this._props.items)
+        ? [...this._props.items]
+        : [];
+
+      items.push({
+        text,
+        done: false
+      });
+
+      this.setProps({ items });
+
+      input.value = '';
+      input.focus();
+    }
+
+    function handleKeydown(event) {
+      if (event.key === 'Enter') {
+        this.add();
+      }
+    }
+
+    function toggle(index) {
+      const items = [...this._props.items];
+
+      if (!items[index]) return;
+
+      items[index] = {
+        ...items[index],
+        done: !items[index].done
+      };
+
+      this.setProps({ items });
+    }
+
+    function remove(index) {
+      const items = [...this._props.items];
+
+      items.splice(index, 1);
+
+      this.setProps({ items });
+    }
+  </script>
+</template>

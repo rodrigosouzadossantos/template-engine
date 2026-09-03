@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0"
+  >
+
+  <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAdklEQVR4nO2W0QmAMBBDc9JvF3IQZ+wgLuQC51egSKEeFE8w7+ugDYQcDQWE+DvGwd09LDYzADjrFtau+2EAsESFs0k3UDgwzpZ2Lb3zHoz2KekJyIAMlPGVGKNSur+S9ATSDUxfgYpIBqK83gNEH5LPGBAinQuGLhaM9kpMBAAAAABJRU5ErkJggg==">
+
+  <title>TemplateEngine — Isolated Component Templates</title>
+
+  <link
+    rel="stylesheet"
+    href="index.css"
+  >
+
+  <script
+    src="template-engine.js"
+    type="module"
+  ></script>
+
+  <script
+    src="playground.js"
+    type="module"
+  ></script>
+</head>
+
+<body>
+
+<app-drawer>
+</app-drawer>
+
+<header>
+  <div class="header-inner">
+  <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAdklEQVR4nO2W0QmAMBBDc9JvF3IQZ+wgLuQC51egSKEeFE8w7+ugDYQcDQWE+DvGwd09LDYzADjrFtau+2EAsESFs0k3UDgwzpZ2Lb3zHoz2KekJyIAMlPGVGKNSur+S9ATSDUxfgYpIBqK83gNEH5LPGBAinQuGLhaM9kpMBAAAAABJRU5ErkJggg==">
+    <div class="logo">
+      Template<span>Engine</span>
+    </div>
+
+    <nav>
+      <a href="#components">Components</a>
+      <a href="#playground">Playground</a>
+      <a href="#api">API</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+<section id="components">
+  <div class="section-label">Showcase</div>
+
+  <div class="comp-grid">
+
+    <comp-card>
+      <div slot="preview">
+        <profile-card
+          name="Elena Voss"
+          role="Design Engineer"
+          bio="Crafting interfaces where aesthetics meet architecture."
+          avatar="https://picsum.photos/seed/elena/80/80.jpg"
+        >
+          <button
+            slot="actions"
+            style="padding:.4rem 1rem;border-radius:6px;border:1px solid #f0a030;background:transparent;color:#f0a030;font-family:inherit;font-size:.8rem;font-weight:600;cursor:pointer;"
+          >
+            Follow
+          </button>
+        </profile-card>
+      </div>
+
+      <div slot="info">
+        <div class="comp-name">profile-card</div>
+        <div class="comp-desc">
+          Avatar, metadata, bio, and slotted actions
+        </div>
+
+        <ui-tabs>
+
+          <tab-panel label="HTML" active>
+            <html-box>
+              <profile-card
+                name="Elena Voss"
+                role="Design Engineer"
+                bio="Crafting interfaces where aesthetics meet architecture."
+                avatar="https://picsum.photos/seed/elena/80/80.jpg"
+              >
+                <button
+                  slot="actions"
+                  style="padding:.4rem 1rem;border-radius:6px;border:1px solid #f0a030;background:transparent;color:#f0a030;font-family:inherit;font-size:.8rem;font-weight:600;cursor:pointer;"
+                >
+                  Follow
+                </button>
+              </profile-card>
+            </html-box>
+          </tab-panel>
+
+          <tab-panel label="JavaScript">
+            <code-box>
+              const card = TemplateEngine.create('profile-card', {
+                props: {
+                  name: 'Elena Voss',
+                  role: 'Design Engineer'
+                },
+
+                slots: {
+                  actions: '<button>Follow</button>'
+                }
+              });
+
+              document.body.appendChild(card);
+            </code-box>
+          </tab-panel>
+
+          <tab-panel label="Source">
+            <html-box>
+                <div class="card">
+                  <div class="top">
+                    <img :src="avatar" :alt="name">
+                    <div>
+                      <h3><span data-spot="name"/></h3>
+                      <div class="role"><span data-spot="role"/></div>
+                    </div>
+                  </div>
+
+                  <div class="bio">
+                    <span data-spot="bio"/>
+                  </div>
+
+                  <div class="actions">
+                    <slot name="actions"></slot>
+                  </div>
+                </div>
+            </html-box>
+          </tab-panel>
+
+        </ui-tabs>
+      </div>
+    </comp-card>
+
+    <comp-card>
+      <div slot="preview">
+        <counter-widget></counter-widget>
+        <counter-widget count="10" ></counter-widget>
+      </div>
+
+      <div slot="info">
+        <div class="comp-name">counter-widget</div>
+        <div class="comp-desc">
+          Interactive counter with lifecycle and custom events
+        </div>
+
+        <ui-tabs>
+          <tab-panel label="HTML">
+            <html-box>
+              <counter-widget></counter-widget>
+              <counter-widget count="10"></counter-widget>
+            </html-box>
+          </tab-panel>
+
+          <tab-panel label="JavaScript" active>
+            <code-box>
+              const counter =
+                TemplateEngine.create('counter-widget');
+
+              counter.addEventListener(
+                'change',
+                event => console.log(event.detail.count)
+              );
+
+              document.body.appendChild(counter);
+            </code-box>
+          </tab-panel>
+
+          <tab-panel label="Source">
+            <html-box>
+              <div class="counter">
+                <button type="button" @click="decrement">−</button>
+                <span class="count" data-spot="count"></span>
+                <button type="button" @click="increment">+</button>
+              </div>
+            </html-box>
+          </tab-panel>
+        </ui-tabs>
+      </div>
+    </comp-card>
+
+    <comp-card>
+      <div
+        slot="preview"
+        style="display:flex;flex-direction:column;gap:.75rem;align-items:stretch;"
+      >
+        <alert-banner
+          type="success"
+          message="Deployment completed successfully."
+        ></alert-banner>
+
+        <alert-banner
+          type="error"
+          message="Connection to database failed."
+        ></alert-banner>
+
+        <alert-banner
+          type="warning"
+          message="Storage usage exceeds 80% threshold."
+        ></alert-banner>
+      </div>
+
+      <div slot="info">
+        <div class="comp-name">alert-banner</div>
+        <div class="comp-desc">
+          Dismissible alerts with type-based styling
+        </div>
+
+        <ui-tabs>
+          <tab-panel label="HTML" active>
+            <html-box>
+              <alert-banner
+                type="success"
+                message="Deployment completed successfully."
+              ></alert-banner>
+
+              <alert-banner
+                type="error"
+                message="Connection to database failed."
+              ></alert-banner>
+
+              <alert-banner
+                type="warning"
+                message="Storage usage exceeds 80% threshold."
+              ></alert-banner>
+            </html-box>
+          </tab-panel>
+
+          <tab-panel label="JavaScript">
+            <code-box>
+              const alert =
+                TemplateEngine.create('alert-banner', {
+                  props: {
+                    type: 'error',
+                    message: 'Oops!'
+                  }
+                });
+
+              document.body.appendChild(alert);
+            </code-box>
+          </tab-panel>
+        </ui-tabs>
+      </div>
+    </comp-card>
+
+    <comp-card>
+      <div
+        slot="preview"
+        style="width:100%;"
+      >
+        <todo-list></todo-list>
+      </div>
+
+      <div slot="info">
+        <div class="comp-name">todo-list</div>
+        <div class="comp-desc">
+          CRUD, data-for loops, conditionals, refs and events
+        </div>
+
+        <ui-tabs>
+          <tab-panel label="HTML">
+            <html-box>
+              <todo-list></todo-list>
+            </html-box>
+          </tab-panel>
+
+          <tab-panel label="JavaScript" active>
+            <code-box>
+              const todo =
+                TemplateEngine.create('todo-list', {
+                  props: {
+                    items: [
+                      {
+                        text: 'Buy milk',
+                        done: false
+                      }
+                    ]
+                  }
+                });
+            </code-box>
+          </tab-panel>
+
+          <tab-panel label="Template Syntax">
+            <html-box>
+              <div class="todo">
+                <div class="form">
+                  <input
+                    data-ref="input"
+                    type="text"
+                    placeholder="Add a task..."
+                    @keydown="handleKeydown(event)"
+                  >
+                  <button type="button" @click="add">Add</button>
+                </div>
+
+                <ul>
+                  <li data-for="(item, index) in items">
+                    <input
+                      type="checkbox"
+                      :checked="item.done"
+                      @change="toggle(index)"
+                    >
+
+                    <span
+                      class="text"
+                      :class="item.done ? 'done' : ''"
+                      data-spot="item.text"></span>
+
+                    <button type="button" @click="remove(index)">
+                      ×
+                    </button>
+                  </li>
+                </ul>
+
+                <div
+                  class="empty"
+                  data-if="!items || items.length === 0"
+                >
+                  No tasks yet.
+                </div>
+              </div>
+            </html-box>
+          </tab-panel>
+        </ui-tabs>
+      </div>
+    </comp-card>
+
+    <comp-card>
+      <div
+        slot="preview"
+        style="width:100%;display:flex;flex-direction:column;gap:.75rem;"
+      >
+        <stat-card
+          icon="users"
+          label="Active Users"
+          value="12,847"
+          trend="12.5"
+          color="#f0a030"
+        ></stat-card>
+
+        <stat-card
+          icon="bolt"
+          label="Requests/sec"
+          value="3,291"
+          trend="-2.3"
+          color="#60a5fa"
+        ></stat-card>
+
+        <stat-card icon="location-dot" label="Active Users" value="12,847" trend="12.5" color="#f0a030"></stat-card>
+        <stat-card icon="home" label="Requests/sec" value="3,291" trend="-2.3" color="#60a5fa"></stat-card>
+      </div>
+
+      <div slot="info">
+        <div class="comp-name">stat-card</div>
+        <div class="comp-desc">
+          Data display with conditional trend indicator
+        </div>
+
+        <ui-tabs>
+          <tab-panel label="HTML" active>
+            <html-box>
+              <stat-card
+                icon="users"
+                label="Active Users"
+                value="12,847"
+                trend="12.5"
+                color="#f0a030"
+              ></stat-card>
+
+              <stat-card
+                icon="bolt"
+                label="Requests/sec"
+                value="3,291"
+                trend="-2.3"
+                color="#60a5fa"
+              ></stat-card>
+            </html-box>
+          </tab-panel>
+
+          <tab-panel label="JavaScript">
+            <code-box>
+              const stat =
+                TemplateEngine.create('stat-card', {
+                  props: {
+                    icon: 'users',
+                    label: 'Active Users',
+                    value: '12,847',
+                    trend: 12.5,
+                    color: '#f0a030'
+                  }
+                });
+            </code-box>
+          </tab-panel>
+        </ui-tabs>
+      </div>
+    </comp-card>
+
+  </div>
+</section>
+
+<section id="playground">
+  <div class="section-label">Interactive</div>
+
+  <h2 class="section-title">
+    Playground
+  </h2>
+
+  <p class="section-desc">
+    Select a component, edit props as JSON, optionally provide slot content,
+    and instantiate it dynamically through TemplateEngine.create().
+  </p>
+
+  <div class="playground">
+
+    <div class="playground-controls">
+
+      <label for="pg-select">
+        Component
+      </label>
+
+      <select id="pg-select">
+        <option value="profile-card">
+          profile-card
+        </option>
+
+        <option value="counter-widget">
+          counter-widget
+        </option>
+
+        <option value="alert-banner">
+          alert-banner
+        </option>
+
+        <option value="todo-list">
+          todo-list
+        </option>
+
+        <option value="stat-card">
+          stat-card
+        </option>
+      </select>
+
+      <label for="pg-props">
+        Props (JSON)
+      </label>
+
+      <textarea id="pg-props"></textarea>
+
+      <label for="pg-slots">
+        Slot Content (optional)
+      </label>
+
+      <textarea
+        id="pg-slots"
+        style="min-height:80px;"
+      ></textarea>
+
+      <div style="display:flex;gap:.5rem;">
+        <button
+          class="btn-create"
+          id="pg-create"
+          style="flex:1;"
+        >
+          Create Instance
+        </button>
+
+        <button
+          class="btn-clear"
+          id="pg-clear"
+        >
+          Clear
+        </button>
+      </div>
+
+    </div>
+
+    <div
+      class="playground-output"
+      id="pg-output"
+    ></div>
+
+  </div>
+</section>
+
+
+<section id="api">
+  <div class="section-label">Reference</div>
+
+  <h2 class="section-title">
+    API
+  </h2>
+
+  <p class="section-desc">
+    Component instance API, lifecycle hooks, and supported template bindings.
+  </p>
+
+  <!-- Methods Table -->
+  <data-table head="METHOD:code-accent | DESCRIPTION | RETURNS:code-type">
+    TemplateEngine.create(name, opts) | Creates a registered component instance with optional props and named slot content. | HTMLElement
+    el.setProps(obj) | Merges properties into the component state and re-renders it. Mounted components also receive the onUpdate hook. | void
+    el.getProps() | Returns a shallow copy of the component's current props. | Object
+    el.emit(name, detail) | Dispatches a bubbling and composed CustomEvent from the component. | void
+    el.refs | Returns elements marked with data-ref, keyed by reference name. | Object
+  </data-table>
+
+  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
+    Component Lifecycle
+  </h3>
+
+  <!-- Lifecycle Table -->
+  <data-table head="HOOK:code-accent | DESCRIPTION">
+    onMount() | Called after the component is connected and initial render has completed.
+    onUpdate(newProps, previousProps) | Called after setProps() updates an already-mounted component.
+    onDestroy() | Called when a mounted component is disconnected.
+  </data-table>
+
+  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
+    Template Syntax
+  </h3>
+
+  <!-- Syntax Table -->
+  <data-table head="SYNTAX:code-accent | EXAMPLE:code-accent | DESCRIPTION">
+    data-spot | data-spot="name" | Evaluates the expression and writes the result as text content.
+    data-text | data-text="name + ' - ' + role" | Evaluates an expression and writes the result as text content.
+    :attr | :class="type" | Dynamically binds an HTML attribute or supported DOM property.
+    :class | :class="active ? 'positive' : 'negative'" | Dynamically evaluates class expressions while preserving base classes.
+    @event | @click="increment" | Calls a component method when the event occurs.
+    @event="method(args)" | @click="remove(index)" | Calls a component method with evaluated arguments.
+    data-if | data-if="items.length > 0" | Conditionally displays an element based on an expression.
+    data-for | data-for="item in items" | Renders an element for every item in an array.
+    data-for with index | data-for="(item, index) in items" | Renders an array exposing both item and index.
+    data-ref | data-ref="input" | Creates a named DOM reference accessible through el.refs.
+    &lt;slot&gt; | &lt;slot name="actions"&gt; | Projects content supplied to the component's named slot.
+    &lt;script data-script&gt; | — | Defines component methods and lifecycle hooks.
+  </data-table>
+
+  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
+    Component Context
+  </h3>
+
+  <!-- Context Table -->
+  <data-table head="VALUE:code-accent | AVAILABLE IN | DESCRIPTION">
+    this | Component methods | The component API context used by methods and lifecycle hooks.
+    _props | Component methods and expressions | Access to the current component props.
+    _methods | Component methods and expressions | Access to the component's registered methods.
+    component | Template and event expressions | Reference to the current component.
+    self | Template and event expressions | Alias for the current component.
+    event | Event expressions | The current DOM event object.
+    e | Event expressions | Short alias for the current DOM event object.
+  </data-table>
+
+  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
+    Props
+  </h3>
+
+  <p class="section-desc" style="margin-bottom:1rem;">
+    Props can be supplied through <code>TemplateEngine.create()</code>,
+    <code>setProps()</code>, or component attributes. Attribute values are
+    parsed as JSON when possible and otherwise remain strings.
+  </p>
+
+  <code-box>
+    const counter = TemplateEngine.create(
+      'counter-widget',
+      {
+        props: {
+          count: 10
+        }
+      }
+    );
+
+    document.body.appendChild(counter);
+
+    counter.setProps({
+      count: 11
+    });
+
+    console.log(counter.getProps());
+  </code-box>
+
+  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
+    Events
+  </h3>
+
+  <p class="section-desc" style="margin-bottom:1rem;">
+    Components can emit custom events with <code>emit()</code>. Events bubble
+    through the document and can cross the component's shadow DOM boundary.
+  </p>
+
+  <code-box>
+  function increment() {
+    const { count = 0 } = this.getProps();
+    const nextCount = Number(count) + 1;
+
+    this.setProps({
+      count: nextCount
+    });
+
+    this.emit('change', {
+      count: nextCount
+    });
+  }
+  </code-box>
+</section>
+
+</main>
+
+<footer>
+  TemplateEngine — Shadow-DOM-isolated components from HTML templates.
+  No build step and no framework lock-in.
+</footer>
+
+<div
+  class="toast-container"
+  id="toasts"
+></div>
+
+</body>
+</html>

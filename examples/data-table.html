@@ -1,0 +1,144 @@
+<template data-component="data-table">
+  <style>
+    :host {
+      display: block;
+      width: 100%;
+      margin: 1rem 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    .table-container {
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid #1a202c;
+      border-radius: 8px;
+      background: #0d1117;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+
+    th {
+      padding: 0.85rem 1.25rem;
+      color: #64748b;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      border-bottom: 1px solid #1e293b;
+      background: #0d1117;
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 1rem 1.25rem;
+      color: #cbd5e1;
+      font-size: 0.85rem;
+      border-bottom: 1px solid #161f2e;
+      vertical-align: middle;
+      line-height: 1.5;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    .cell-code-accent {
+      color: #e5a03d;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+    }
+
+    .cell-code-type {
+      color: #4ade80;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+    }
+  </style>
+
+  <div class="table-container">
+    <table>
+      <thead>
+        <tr data-ref="headerRow"></tr>
+      </thead>
+      <tbody data-ref="body"></tbody>
+    </table>
+  </div>
+
+  <script data-script>
+    function escapeHTML(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .split('&').join('&amp;')
+        .split('<').join('&lt;')
+        .split('>').join('&gt;')
+        .split('"').join('&quot;')
+        .split("'").join('&#039;');
+    }
+
+    function onMount() {
+      var thead = this.refs.headerRow;
+      var tbody = this.refs.body;
+      if (!thead || !tbody) return;
+
+      var headAttr = this.getAttribute('head') || this._props.head || '';
+      var colDefs = [];
+
+      // Parse headers from the `head` attribute
+      if (headAttr) {
+        var headParts = headAttr.split('|');
+        colDefs = headParts.map(function(part) {
+          var trimmed = part.trim();
+          var type = '';
+          if (trimmed.indexOf(':') !== -1) {
+            var segments = trimmed.split(':');
+            trimmed = segments[0].trim();
+            type = segments[1].trim();
+          }
+          return { label: trimmed, type: type };
+        });
+
+        var self = this;
+        thead.innerHTML = colDefs
+          .map(function(col) {
+            return '<th>' + self.escapeHTML(col.label) + '</th>';
+          })
+          .join('');
+      }
+
+      // Parse rows from text content, splitting on newlines
+      var rawContent = this.innerHTML || '';
+      var rawLines = rawContent.split('\n');
+      var rows = [];
+
+      for (var i = 0; i < rawLines.length; i++) {
+        var line = rawLines[i].trim();
+        if (line && line.indexOf('|') !== -1) {
+          rows.push(line);
+        }
+      }
+
+      if (rows.length > 0) {
+        var self = this;
+        tbody.innerHTML = rows
+          .map(function(row) {
+            var cells = row.split('|');
+            var renderedCells = cells
+              .map(function(cell, idx) {
+                var colType = colDefs[idx] ? colDefs[idx].type : '';
+                var cls = colType ? ' class="cell-' + self.escapeHTML(colType) + '"' : '';
+                return '<td' + cls + '>' + self.escapeHTML(cell.trim()) + '</td>';
+              })
+              .join('');
+
+            return '<tr>' + renderedCells + '</tr>';
+          })
+          .join('');
+      }
+    }
+  </script>
+</template>

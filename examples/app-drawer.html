@@ -1,0 +1,324 @@
+<template
+  data-component="app-drawer"
+  data-styles="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"
+>
+  <style>
+    :host {
+      display: block;
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      height: 100vh;
+      z-index: 10000;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    .drawer {
+      height: 100vh;
+      width: 64px;
+      background: #090d16;
+      border-right: 1px solid #161f2e;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+      overflow: hidden;
+      user-select: none;
+      box-shadow: 4px 0 20px rgba(0, 0, 0, 0.5);
+    }
+
+    .drawer.expanded {
+      width: 240px;
+    }
+
+    /* Header */
+    .header {
+      height: 64px;
+      min-height: 64px;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      padding: 0 14px;
+      border-bottom: 1px solid #161f2e;
+      gap: 12px;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .toggle-btn {
+      flex: 0 0 36px;
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      border: 1px solid #243044;
+      background: #121824;
+      color: #e5a03d;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      font-size: 0.95rem;
+      transition: all 0.2s ease;
+    }
+
+    .toggle-btn:hover {
+      background: #1c2638;
+      border-color: #e5a03d;
+      box-shadow: 0 0 10px rgba(229, 160, 61, 0.25);
+    }
+
+    .brand-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: #f1f5f9;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      display: none;
+    }
+
+    .drawer.expanded .brand-title {
+      display: block;
+    }
+
+    /* Navigation List */
+    .nav-list {
+      flex: 1;
+      padding: 12px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      list-style: none;
+      overflow-y: auto;
+      overflow-x: hidden;
+    }
+
+    /* Explicit flex row layout for loop items */
+    :host .nav-list li,
+    .nav-item {
+      display: flex;
+      align-items: center;
+      height: 42px;
+      padding: 0 11px;
+      border-radius: 8px;
+      color: #8b9bb4;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      position: relative;
+    }
+
+    :host .nav-list li:hover,
+    .nav-item:hover {
+      background: #141c2b;
+      color: #f8fafc;
+    }
+
+    /* Active Highlight: Card / Pill Style */
+    :host .drawer .nav-list li.active,
+    .nav-item.active {
+      background: #162235;
+      color: #f8fafc;
+      border-left: 3px solid #e5a03d;
+      padding-left: 8px;
+    }
+
+    .icon-wrap {
+      flex: 0 0 32px;
+      width: 32px;
+      height: 32px;
+      display: inline-flex !important;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.05rem;
+      float: left;
+    }
+
+    :host .drawer .nav-list li.active .icon-wrap i,
+    .nav-item.active .icon-wrap i {
+      color: #e5a03d !important;
+    }
+
+    .nav-label {
+      margin-left: 12px;
+      font-size: 0.85rem;
+      font-weight: 500;
+      white-space: nowrap;
+      color: inherit;
+      display: none;
+    }
+
+    .drawer.expanded .nav-label {
+      display: inline-block;
+    }
+
+    .badge {
+      margin-left: auto;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 0.65rem;
+      font-weight: 700;
+      padding: 0.15rem 0.45rem;
+      border-radius: 999px;
+      display: none;
+    }
+
+    .drawer.expanded .badge {
+      display: inline-block;
+    }
+
+    /* Footer Profile */
+    .footer {
+      height: 64px;
+      min-height: 64px;
+      padding: 0 14px;
+      border-top: 1px solid #161f2e;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 12px;
+      background: #070a11;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .avatar {
+      flex: 0 0 36px;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 1px solid #293548;
+      background: #161f2e;
+      object-fit: cover;
+    }
+
+    .user-info {
+      display: none;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .drawer.expanded .user-info {
+      display: flex;
+    }
+
+    .user-name {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: #f1f5f9;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+    }
+
+    .user-role {
+      font-size: 0.7rem;
+      color: #64748b;
+      white-space: nowrap;
+    }
+  </style>
+
+  <div class="drawer" :class="expanded ? 'expanded' : ''">
+    <!-- Header -->
+    <div class="header">
+      <button class="toggle-btn" type="button" @click="toggle">
+        <i class="fa-solid fa-bars"></i>
+      </button>
+      <span class="brand-title" data-spot="brand"></span>
+    </div>
+
+    <!-- Navigation List -->
+    <ul class="nav-list">
+      <li
+        class="nav-item"
+        data-for="(item, index) in items"
+        :class="item.active ? 'active' : ''"
+        @click="select(index)"
+      >
+        <div class="icon-wrap">
+          <i
+            class="icon"
+            :class="item.icon.indexOf('fa-') !== -1 ? item.icon : 'fa-solid fa-' + item.icon"
+          ></i>
+        </div>
+
+        <span class="nav-label" data-spot="item.label"></span>
+
+        <span
+          class="badge"
+          data-if="item.badge !== null && item.badge !== undefined"
+          data-spot="item.badge"
+        ></span>
+      </li>
+    </ul>
+
+    <!-- Footer Profile -->
+    <div class="footer">
+      <img
+        class="avatar"
+        :src="avatar"
+        alt="Avatar"
+      >
+      <div class="user-info">
+        <span class="user-name" data-spot="userName"></span>
+        <span class="user-role" data-spot="userRole"></span>
+      </div>
+    </div>
+  </div>
+
+  <script data-script>
+    function onMount() {
+      var items = this._props.items;
+      if (typeof items === 'string') {
+        try {
+          items = JSON.parse(items);
+        } catch(e) {
+          items = null;
+        }
+      }
+
+      if (!Array.isArray(items)) {
+        items = [
+          { label: 'Components', icon: 'fa-solid fa-shapes', active: true },
+          { label: 'Playground', icon: 'fa-solid fa-terminal' },
+          { label: 'Reference API', icon: 'fa-solid fa-book-bookmark' },
+          { label: 'Lifecycle', icon: 'fa-solid fa-arrows-spin' },
+          { label: 'Templates', icon: 'fa-solid fa-code' },
+          { label: 'Settings', icon: 'fa-solid fa-gear' }
+        ];
+      }
+
+      this.setProps({
+        expanded: this._props.expanded === true || this._props.expanded === 'true',
+        brand: this._props.brand || 'TemplateEngine',
+        userName: this._props.userName || this._props['user-name'] || 'Elena Voss',
+        userRole: this._props.userRole || this._props['user-role'] || 'Design Engineer',
+        avatar: this._props.avatar || 'https://picsum.photos/seed/elena/80/80.jpg',
+        items: items
+      });
+    }
+
+    function toggle() {
+      this.setProps({
+        expanded: !this._props.expanded
+      });
+    }
+
+    function select(index) {
+      if (!Array.isArray(this._props.items)) return;
+
+      var items = this._props.items.map(function(item, idx) {
+        var copy = Object.assign({}, item);
+        copy.active = (idx === index);
+        return copy;
+      });
+
+      this.setProps({ items: items });
+      this.emit('select', { item: items[index], index: index });
+    }
+  </script>
+</template>
