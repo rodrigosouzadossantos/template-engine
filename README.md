@@ -1,121 +1,166 @@
-# 🧩 TemplateEngine
+# TemplateEngine
 
-An advanced, ultra-lightweight zero-dependency reactive framework designed to build encapsulated, reusable Web Components using native standard HTML5 `<template>` tags, Shadow DOM boundaries, and an Ahead-of-Time preloaded asset server.
-
----
-
-## 🎯 Core Goal
-
-The orchestration engine resides entirely inside **`src/template-engine.js`**. Instead of performing brittle regex text substitutions, this engine acts as a compiled runtime loop that scans elements for specialized semantic properties like **`data-spot`**, **`data-text`**, **`data-if`**, and **`data-for`**. It isolates layout presentations inside the Shadow DOM, dynamically updates nodes without layout thrashing, and automates isolated scoping for inline scripts and styles.
+An ultra-lightweight, zero-dependency reactive framework for
+building encapsulated, reusable Web Components using native HTML5
+`<template>` tags, closed Shadow DOM boundaries, and an
+Ahead-of-Time (AOT) preloaded asset server.
 
 ---
 
-## 📂 Project Architecture
+## Core Architecture
 
-The repository separates the framework core utility code from component definitions and the diagnostic sandbox preview:
+The runtime lives in `src/template-engine.js` and scans elements
+for declarative directives (`data-spot`, `data-text`, `data-if`,
+`data-for`, `:attr`, `@event`, and `data-ref`). Styles are isolated
+via `shadowRoot.adoptedStyleSheets`, text bindings update
+`textContent` safely to avoid XSS, and component methods run bound
+to a component proxy.
+
+### Directory Layout
 
 ```text
-├── src/                          # 🔥 THE FRAMEWORK CORE
-│   ├── template-engine.js        # Compiles HTML template files into native Web Components
-│   └── template-engine.css       # Main presentation framework structural rules
+├── src/                         # Framework core
+│   ├── template-engine.js       # Web Component compiler & runtime
+│   └── template-engine.css      # Master stylesheet for components
 │
-├── examples/                     # 🧱 COMPONENT LIBRARY
-│   ├── counter-widget.html       # Isolated, self-contained template modules
-│   ├── profile-card.html         
-│   ├── data-table.html           
-│   └── [more-widgets].html       
+├── examples/                    # Self-contained component library
+│   ├── counter-widget.html      # Component template (plus .js)
+│   ├── app-drawer.html          # Navigation drawer (plus .js)
+│   ├── data-table.html          # Markdown-like table (plus .js)
+│   ├── profile-card.html        # Profile card with slots & props
+│   └── ...                      # Additional UI widgets
 │
-├── demo/                         # 🧪 VISUAL PLAYGROUND
-│   ├── index.html                # Local preview testing dashboard
-│   ├── index.css                 # Layout configurations for the preview dashboard
-│   └── playground.js             # Client bootstrapper mounting elements into the view
+├── demo/                        # Interactive playground
+│   ├── index.html               # Component gallery & live sandbox
+│   ├── index.css                # Playground layout styles
+│   ├── playground.js            # Demo bootstrapper
+│   └── readme-preview.html      # README preview page
 │
-├── server.mjs                    # Ahead-of-Time (AOT) memory-cached Node.js server
-├── server.py                     # Ahead-of-Time (AOT) memory-cached Python 3 server
-├── package.json                  # Sandbox scripts and project metadata configurations
-└── start.sh                      # Environment initializer utility helper script
+├── tools/                       # Build & AOT dev server tooling
+│   ├── build.config.json        # Build dirs & protected HTML tags
+│   ├── rollup.config.js         # Rollup/SWC/Terser/PostCSS pipeline
+│   ├── clean.js                 # Cleans dist/ before builds
+│   ├── package.json             # Tooling scripts & dependencies
+│   ├── server.mjs               # Node.js AOT memory-cached server
+│   ├── server.py                # Python 3 AOT memory-cached server
+│   └── start.sh                 # Launcher (Node or Python fallback)
+│
+├── docs/adr/                    # Architecture Decision Records
+├── biome.json                   # Biome formatter & linter config
+└── .gitignore                   # Excludes dist/, node_modules/, .env
 ```
 
 ---
 
-## ⚡ Direct Engine API Usage
+## Direct Engine API
 
-The engine binds directly to the global window environment as a class utility (`window.TemplateEngine`). It automatically tracks component states using weak references, manages standard microtask queues, and watches DOM updates in real-time via a background `MutationObserver` loop.
+`window.TemplateEngine` exposes the singleton runtime. It awaits
+master styles and inline `<template data-component>` registration,
+then observes `document.body` via `MutationObserver` to auto-load
+hyphenated custom elements (`./<name>.html`) on demand.
 
 ### 1. Initializing and Mounting Elements
-To dynamically build an isolated custom element, query the class constructor using **`TemplateEngine.create(name, options)`**:
+
+Use `TemplateEngine.create(name, options)` to instantiate a
+registered component with initial props and slotted content:
 
 ```javascript
 import '/src/template-engine.js';
 
-// Create a component and pass initial props and slotted content declarations
 const myCard = TemplateEngine.create('profile-card', {
-    props: {
-        role: 'Systems Architect',
-        status: 'Active'
-    },
-    slots: {
-        actions: '<button class="btn">View Profile</button>'
-    }
+  props: {
+    role: 'Systems Architect',
+    status: 'Active'
+  },
+  slots: {
+    actions: '<button class="btn">View Profile</button>'
+  }
 });
 
 document.getElementById('app-container').appendChild(myCard);
 ```
 
-### 2. State Modifications and Event Handling
-Components use a specialized state controller proxy (`setProps()`) that mutates property models and schedules automated template node re-render adjustments safely:
+### 2. State Updates, Batching, and Events
+
+`setProps(newProps)` updates `state.props` synchronously (so
+`this.getProps()` reflects changes immediately) while coalescing
+DOM re-renders and `onUpdate(nextProps, prevProps)` hooks into a
+single `queueMicrotask` flush:
 
 ```javascript
-// Force an isolated reactive repaint on matching bound element nodes
+// Updates props synchronously; batches DOM render in microtask
 myCard.setProps({
-    status: 'Away'
+  status: 'Away'
 });
 
-// Capture native, escaped custom events dispatched out of the element shadow tree
+// Listen for CustomEvents emitted via this.emit(name, detail)
 myCard.addEventListener('status-changed', (event) => {
-    console.log('User status changed to:', event.detail);
+  console.log('User status changed to:', event.detail);
 });
 ```
 
 ---
 
-## 🧱 Authoring Self-Contained Components
+## Authoring Components
 
-Component source files (located inside `examples/`) are standard HTML files containing an encapsulated layout `<template>`, optional scoped styles, and local element action logic.
+Components in `examples/` are HTML files containing a `<template
+data-component="name">` element, optional `<style>` rules, and
+method definitions either inline (`<script data-script>`) or in a
+companion `./<name>.js` file (`<template data-script>`). When both
+are present, their methods are merged.
 
-### Component Directives Reference
-*   `data-spot="var"` or `data-text="var"`: Populates inner values safely using strict `textContent` DOM nodes to mitigate Cross-Site Scripting (XSS) anomalies.
-*   `data-if="expression"`: Dynamically updates the elements' visibility inline state (`display: none`) according to truthy conditions.
-*   `data-for="item in items"` or `data-for="(item, index) in items"`: Clones, loops, and appends a fragment array pattern onto parent DOM structures.
-*   `@event-name="method(args)"`: Direct event delegate linking that resolves contextual logic blocks instantly inside the element tree.
-*   `data-ref="name"`: Exposes a direct structural pointer to that node inside the local component instance via `this.refs.name`.
+### Directives Reference
 
-### Complete Component Blueprint Example (`examples/profile-card.html`)
+- `data-spot="expr"` / `data-text="expr"`: Binds evaluated text via
+  `element.textContent` (XSS-safe).
+- `data-if="expr"`: Toggles element visibility (`display: none`).
+- `data-for="item in items"` / `data-for="(item, idx) in items"`:
+  Renders scoped loop items per loop instance; nested loops retain
+  outer loop variables in event handlers.
+- `:attr="expr"` / `:class="expr"`: Binds dynamic attributes and DOM
+  properties (`value`, `checked`, `disabled`, etc.). `:class`
+  preserves static classes even inside loops, and `:value` skips
+  overwriting the currently focused element inside Shadow DOM.
+- `@event="handler(args)"`: Shadow-root delegated event handling
+  supporting `event`, `e`, `$event`, and loop variables.
+- `data-ref="name"`: Exposes cached element lookup via `this.refs`
+  (invalidated automatically when loops re-render).
+
+### Lifecycle & Methods
+
+Method extraction supports both `function` and `async function`
+declarations while safely skipping strings, template literals,
+comments, and regex literals:
+
+- `onMount()`: Runs after initial render and before assets finish
+  loading; FOUC is prevented until fonts and `<img>` tags decode.
+- `onUpdate(nextProps, prevProps)`: Runs after each batched
+  microtask render triggered by `setProps()`.
+- `onDestroy()`: Runs in `disconnectedCallback`; moving a component
+  to a new DOM parent cleanly resets state so it re-mounts.
+
+### Component Example
+
 ```html
-<template data-component="profile-card" data-styles="global-modifier.css">
+<template data-component="profile-card" data-styles="extra.css">
   <div class="card-shell">
-    <!-- Reactive Dynamic Text Node Spot -->
     <h3 data-spot="self.title">Fallback Name</h3>
     <span :class="statusClass" data-text="status">Offline</span>
-    
-    <!-- Conditional Rendering Element -->
-    <p data-if="status === 'Active'">User is currently working.</p>
+    <p data-if="status === 'Active'">Working</p>
 
-    <!-- Structural Iteration Loop List -->
     <ul>
       <li data-for="(skill, idx) in skills">
-        Code: <span data-spot="skill">Skill</span> (Index: <span data-spot="idx">0</span>)
+        <span data-spot="skill">Skill</span>
+        (<span data-spot="idx">0</span>)
       </li>
     </ul>
 
-    <!-- Native Layout Injections Slotted Containers -->
     <slot name="actions"></slot>
-
-    <!-- Interactive Event Triggering -->
-    <button data-ref="actionBtn" @click="toggleStatus()">Toggle Status</button>
+    <button data-ref="actionBtn" @click="toggleStatus()">
+      Toggle Status
+    </button>
   </div>
 
-  <!-- Encapsulated Component Stylesheet (Adopted onto Shadow DOM) -->
   <style>
     .card-shell {
       padding: 1.5rem;
@@ -123,23 +168,21 @@ Component source files (located inside `examples/`) are standard HTML files cont
     }
   </style>
 
-  <!-- Self-Contained Lifecycle and Method Handlers Scripts -->
   <script data-script>
     function onMount() {
-      console.log('Component mounted securely into the DOM! Element references:', this.refs);
       this.title = this.getProps().name || 'Anonymous User';
     }
 
-    function toggleStatus() {
+    async function toggleStatus() {
       const current = this.getProps().status;
-      const nextStatus = current === 'Active' ? 'Away' : 'Active';
-      
-      this.setProps({ status: nextStatus });
-      this.emit('status-changed', { status: nextStatus }); // Emits a CustomEvent
+      const next = current === 'Active' ? 'Away' : 'Active';
+
+      this.setProps({ status: next });
+      this.emit('status-changed', { status: next });
     }
 
     function onDestroy() {
-      console.log('Component teardown execution cleanups complete.');
+      console.log('Component cleaned up.');
     }
   </script>
 </template>
@@ -147,45 +190,46 @@ Component source files (located inside `examples/`) are standard HTML files cont
 
 ---
 
-## ⚡ Quick Start & Development Servers
+## Quick Start & Build Tooling
 
-The project includes two custom implementation variants (`server.mjs` and `server.py`) that handle file routing entirely inside RAM to bypass standard browser cross-origin (CORS) blocks during asynchronous template lookups.
+All server and build scripts live in `tools/` and operate relative
+to the repository root.
 
-### Running via the Launcher Bootstrapper (`start.sh`)
-The environment launcher automatically detects what runtime engine is active on your host system:
+### Running the AOT Dev Server
+
 ```bash
-chmod +x start.sh
+# Auto-select Node.js (tools/server.mjs) or Python 3 (server.py)
+bash tools/start.sh
 
-# 1. Automatic: Launches via Node.js if present, otherwise falls back to Python 3
-./start.sh
+# Force the Python 3 AOT server
+bash tools/start.sh -p
 
-# 2. Forced Fallback: Bypass Node.js and force execution via the custom Python script
-./start.sh -p
+# Or run Node.js directly via npm
+npm --prefix tools start
 ```
 
-### Alternative: Initializing directly via Node.js Package Managers
-```bash
-# Triggers the bash wrapper pipeline bootstrapper
-npm start
+Open `http://localhost:8000` in your browser. Both dev servers scan
+`examples`, `src`, and `demo` into memory on boot and serve flat
+paths (such as `/counter-widget.html`) directly from RAM.
 
-# Runs the server.mjs instance directory loop directly
-npm run dev
+### Production Build (`dist/`)
+
+```bash
+npm --prefix tools run build
 ```
 
-Navigate to your localized dev pipeline via your browser workspace: `http://localhost:8000`
+This runs `tools/clean.js` followed by Rollup (`tools/rollup.config.js`),
+transpiling and minifying JS/CSS/HTML from `src/`, `examples/`, and
+`demo/` into `dist/`.
 
 ---
 
-## 🛠️ Core Server Mechanics (Ahead-of-Time Preloading)
+## Caching & Diagnostics
 
-Both development server environments utilize an identical structural asset lookup layout strategy:
-* **Boot-Up Stacking Priority:** The filesystem automatically crawls directory layers inside a sequential hierarchy queue (`examples` → `src` → `demo`). Any overlapping filenames residing in your demo environment automatically overwrite previous values.
-* **Double-Key Mapping Structure:** Files are cached via their folder paths (e.g., `demo/index.css`) and their clean fallback filenames (e.g., `index.css`). This structure allows the engine inside your browser to fetch flat assets instantly (like calling `/counter-widget.html`) directly mapping straight out of memory.
-
----
-
-## 🔒 Execution Flow Security
-
-1.  **Isolated Extraction (`innerHTML`):** The initial template assembly loads raw resource text configurations via a hidden workspace canvas to identify structural nodes, compile properties, and strip script strings.
-2.  **XSS Sanitization Buffer (`textContent`):** When variable mutations map values down into `data-spot` or `data-text` nodes, properties strictly interact with element `.textContent` targets. Any raw code string values passed in are completely sterilized, neutralizing runtime cross-site scripting vulnerabilities.
-3.  **Adopted Style Isolation (`CSSStyleSheet`):** Component style properties, along with imported variables from global files like `template-engine.css`, are loaded via `sheet.replace()` and bound onto the element's `shadowRoot.adoptedStyleSheets` array. This guarantees that component presentation metrics never leak out or interfere with global layout stylesheets.
+- **Stylesheets:** `template-engine.css` is compiled once into a
+  shared `CSSStyleSheet` and adopted across all component instances.
+  Failed shared stylesheet fetches are evicted from cache so retries
+  can succeed.
+- **Expressions:** Compiled binding expressions are cached (up to
+  500 entries) to avoid repeated `new Function` allocations, and
+  invalid expressions log a `TemplateEngineExpressionError` warning.

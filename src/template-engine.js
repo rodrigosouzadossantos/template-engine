@@ -28,6 +28,38 @@
   }
 
   class TemplateEngine {
+    static #PROPERTY_ATTRIBUTES = new Set([
+      "value",
+      "checked",
+      "disabled",
+      "selected",
+      "readonly",
+      "required",
+      "hidden",
+      "open",
+      "multiple",
+      "autofocus",
+    ]);
+
+    static #ASYNC_FUNCTION = Object.getPrototypeOf(
+      async () => {},
+    ).constructor;
+
+    static #REGEX_KEYWORDS = new Set([
+      "return",
+      "throw",
+      "typeof",
+      "void",
+      "delete",
+      "await",
+      "yield",
+      "case",
+      "in",
+      "of",
+      "else",
+      "do",
+    ]);
+
     #registry = new Map();
     #loadingTrack = new Set();
     #waitingComponents = new Map();
@@ -38,9 +70,12 @@
 
     #styleCache = new Map();
     #inlineStyleCache = new Map();
+    #exprCache = new Map();
     #extraGlobalLinks = [];
     #masterCSSText = "";
     #masterStylesPromise = null;
+    #masterSheetPromise = null;
+    #loopCounter = 0;
     #initialized = false;
     #observer = null;
 
@@ -79,6 +114,10 @@
         stylesInjected: false,
         ready: false,
         readyPromise: null,
+        renderScheduled: false,
+        pendingNewProps: null,
+        pendingPrevProps: null,
+        refsCache: null,
 
         shadow: null,
         container: null,
@@ -232,6 +271,8 @@
 
       await this.#masterStylesPromise;
 
+      const registrations = [];
+
       this.#walk(
         document,
         NodeFilter.SHOW_ELEMENT,
@@ -248,10 +289,16 @@
             .toLowerCase();
 
           if (name) {
-            this.#register(name, element);
+            registrations.push(
+              this.#register(name, element),
+            );
           }
         },
       );
+
+      if (registrations.length) {
+        await Promise.all(registrations);
+      }
 
       if (document.body) {
         this.#scanAndLoad(document.body);
@@ -478,7 +525,7 @@
             ?.trim()
             .toLowerCase() || name;
 
-        this.#register(templateName, template);
+        await this.#register(templateName, template);
         this.#releaseWaiting(templateName);
       } catch (error) {
         console.error(
@@ -648,7 +695,15 @@
         connectedCallback() {
           const state = engine.#getState(this);
 
-          if (!state || state.initialized) return;
+          if (!state) return;
+
+          if (state.destroyed) {
+            state.destroyed = false;
+            state.mounted = false;
+            state.initialized = false;
+          }
+
+          if (state.initialized) return;
 
           state.initialized = true;
 
@@ -673,14 +728,12 @@
         disconnectedCallback() {
           const state = engine.#getState(this);
 
-          if (
-            state &&
-            state.mounted &&
-            !state.destroyed &&
-            typeof this.onDestroy === "function"
-          ) {
-            this.onDestroy.call(state.proxy);
+          if (state && state.mounted && !state.destroyed) {
+            if (typeof this.onDestroy === "function") {
+              this.onDestroy.call(state.proxy);
+            }
             state.destroyed = true;
+            state.mounted = false;
           }
         }
 
@@ -692,7 +745,14 @@
             return;
           }
 
-          const previous = { ...state.props };
+          if (!state.pendingPrevProps) {
+            state.pendingPrevProps = { ...state.props };
+          }
+
+          state.pendingNewProps = {
+            ...(state.pendingNewProps || {}),
+            ...newProps,
+          };
 
           state.props = {
             ...state.props,
@@ -700,15 +760,7 @@
           };
 
           if (state.mounted) {
-            engine.#render(component);
-
-            if (typeof this.onUpdate === "function") {
-              this.onUpdate.call(
-                state.proxy,
-                newProps,
-                previous,
-              );
-            }
+            engine.#scheduleRender(component);
           }
         }
 
@@ -741,13 +793,18 @@
         }
 
         get refs() {
-          const refs = {};
           const component = engine.#resolveComponent(this);
           const state = engine.#getState(component);
 
           if (!state?.shadow) {
-            return refs;
+            return {};
           }
+
+          if (state.refsCache) {
+            return state.refsCache;
+          }
+
+          const refs = {};
 
           engine.#walk(
             state.shadow,
@@ -758,6 +815,8 @@
               }
             },
           );
+
+          state.refsCache = refs;
 
           return refs;
         }
@@ -805,35 +864,26 @@
 
         state.shadow.appendChild(container);
         state.container = container;
+        state.refsCache = null;
 
         if (dataScript.trim()) {
-          state.methods = this.#parseMethods(
-            dataScript,
-            name,
-          );
-
-          for (const [methodName, method] of Object.entries(
+          Object.assign(
             state.methods,
-          )) {
-            component[methodName] = method.bind(
-              state.proxy,
-            );
-          }
+            this.#parseMethods(dataScript, name),
+          );
         }
 
         if (scriptText.trim()) {
-          state.methods = this.#parseMethods(
-            scriptText,
-            name,
-          );
-
-          for (const [methodName, method] of Object.entries(
+          Object.assign(
             state.methods,
-          )) {
-            component[methodName] = method.bind(
-              state.proxy,
-            );
-          }
+            this.#parseMethods(scriptText, name),
+          );
+        }
+
+        for (const [methodName, method] of Object.entries(
+          state.methods,
+        )) {
+          component[methodName] = method.bind(state.proxy);
         }
 
         this.#scanBindings(container, state.bindings);
@@ -871,6 +921,36 @@
         state.ready = false;
         throw error;
       }
+    }
+
+    #scheduleRender(component) {
+      const state = this.#getState(component);
+
+      if (!state || state.renderScheduled) return;
+
+      state.renderScheduled = true;
+
+      queueMicrotask(() => {
+        state.renderScheduled = false;
+
+        const nextProps = state.pendingNewProps || {};
+        const prevProps = state.pendingPrevProps || {};
+
+        state.pendingNewProps = null;
+        state.pendingPrevProps = null;
+
+        if (!state.mounted || state.destroyed) return;
+
+        this.#render(component);
+
+        if (typeof component.onUpdate === "function") {
+          component.onUpdate.call(
+            state.proxy,
+            nextProps,
+            prevProps,
+          );
+        }
+      });
     }
 
     async #mountComponent(component) {
@@ -1019,12 +1099,32 @@
           const sheet = new CSSStyleSheet();
           await sheet.replace(cssText);
           return sheet;
-        })();
+        })().catch((error) => {
+          this.#styleCache.delete(url);
+          throw error;
+        });
 
         this.#styleCache.set(url, sheetPromise);
       }
 
       return sheetPromise;
+    }
+
+    #getMasterSheet() {
+      if (!this.#masterCSSText) return null;
+
+      if (!this.#masterSheetPromise) {
+        this.#masterSheetPromise = (async () => {
+          const sheet = new CSSStyleSheet();
+          await sheet.replace(this.#masterCSSText);
+          return sheet;
+        })().catch((error) => {
+          this.#masterSheetPromise = null;
+          throw error;
+        });
+      }
+
+      return this.#masterSheetPromise;
     }
 
     async #injectComponentStyles(
@@ -1072,9 +1172,10 @@
       }
 
       if (this.#masterCSSText) {
-        const masterSheet = new CSSStyleSheet();
-        await masterSheet.replace(this.#masterCSSText);
-        sheetsToAdopt.push(masterSheet);
+        const masterSheet = await this.#getMasterSheet();
+        if (masterSheet) {
+          sheetsToAdopt.push(masterSheet);
+        }
       }
 
       if (styleText) {
@@ -1232,57 +1333,194 @@
       return element;
     }
 
+    #findMatchingDelimiter(
+      source,
+      startIndex,
+      openChar,
+      closeChar,
+    ) {
+      let depth = 0;
+      let quote = null;
+      let inRegex = false;
+      let inRegexClass = false;
+      let prevChar = "";
+      const templateBraces = [];
+
+      for (let i = startIndex; i < source.length; i++) {
+        const char = source[i];
+        const next = source[i + 1];
+
+        if (quote) {
+          if (char === "\\") {
+            i++;
+            continue;
+          }
+
+          if (
+            quote === "`" &&
+            char === "$" &&
+            next === "{"
+          ) {
+            templateBraces.push(0);
+            quote = null;
+            i++;
+            prevChar = "{";
+            continue;
+          }
+
+          if (char === quote) {
+            quote = null;
+            prevChar = char;
+          }
+
+          continue;
+        }
+
+        if (inRegex) {
+          if (char === "\\") {
+            i++;
+            continue;
+          }
+
+          if (char === "[") {
+            inRegexClass = true;
+            continue;
+          }
+
+          if (char === "]" && inRegexClass) {
+            inRegexClass = false;
+            continue;
+          }
+
+          if (char === "/" && !inRegexClass) {
+            inRegex = false;
+            prevChar = "/";
+          }
+
+          continue;
+        }
+
+        if (char === "/" && next === "/") {
+          while (
+            i < source.length &&
+            source[i] !== "\n"
+          ) {
+            i++;
+          }
+          continue;
+        }
+
+        if (char === "/" && next === "*") {
+          i += 2;
+          while (
+            i < source.length &&
+            !(
+              source[i] === "*" &&
+              source[i + 1] === "/"
+            )
+          ) {
+            i++;
+          }
+          i++;
+          continue;
+        }
+
+        if (char === "/") {
+          const before = source
+            .slice(Math.max(0, i - 16), i)
+            .trimEnd();
+          const wordMatch = before.match(/([A-Za-z_$][\w$]*)$/);
+          const isRegexStart =
+            !prevChar ||
+            "(=,:[!&|?{};~^+-*%<>".includes(prevChar) ||
+            (wordMatch &&
+              TemplateEngine.#REGEX_KEYWORDS.has(
+                wordMatch[1],
+              ));
+
+          if (isRegexStart) {
+            inRegex = true;
+            continue;
+          }
+        }
+
+        if (
+          char === "'" ||
+          char === '"' ||
+          char === "`"
+        ) {
+          quote = char;
+          continue;
+        }
+
+        if (templateBraces.length > 0) {
+          const top = templateBraces.length - 1;
+
+          if (char === "{") {
+            templateBraces[top]++;
+          } else if (char === "}") {
+            if (templateBraces[top] === 0) {
+              templateBraces.pop();
+              quote = "`";
+              continue;
+            }
+            templateBraces[top]--;
+          }
+        }
+
+        if (char === openChar) {
+          depth++;
+        } else if (char === closeChar) {
+          depth--;
+          if (depth === 0) {
+            return i;
+          }
+        }
+
+        if (!/\s/.test(char)) {
+          prevChar = char;
+        }
+      }
+
+      return -1;
+    }
+
     #parseMethods(script, template) {
       const methods = {};
+      const methodPattern =
+        /(?:^|[\s;{}])(async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/;
       let cursor = 0;
 
       while (cursor < script.length) {
         const match = script
           .slice(cursor)
-          .match(
-            /(?:^|\s)(?:async\s+)?(?:function\s+)?([A-Za-z_$][\w$]*)\s*\(/,
-          );
+          .match(methodPattern);
 
         if (!match) break;
 
-        const name = match[1];
+        const isAsync = Boolean(match[1]);
+        const name = match[2];
         const openParen =
           cursor + match.index + match[0].lastIndexOf("(");
 
-        let depth = 0;
-        let closeParen = -1;
-
-        for (let i = openParen; i < script.length; i++) {
-          if (script[i] === "(") {
-            depth++;
-          } else if (script[i] === ")") {
-            depth--;
-            if (depth === 0) {
-              closeParen = i;
-              break;
-            }
-          }
-        }
+        const closeParen = this.#findMatchingDelimiter(
+          script,
+          openParen,
+          "(",
+          ")",
+        );
 
         if (closeParen < 0) break;
 
         const openBrace = script.indexOf("{", closeParen);
         if (openBrace < 0) break;
 
-        depth = 0;
-        let closeBrace = -1;
-
-        for (let i = openBrace; i < script.length; i++) {
-          if (script[i] === "{") {
-            depth++;
-          } else if (script[i] === "}") {
-            depth--;
-            if (depth === 0) {
-              closeBrace = i;
-              break;
-            }
-          }
-        }
+        const closeBrace = this.#findMatchingDelimiter(
+          script,
+          openBrace,
+          "{",
+          "}",
+        );
 
         if (closeBrace < 0) break;
 
@@ -1295,14 +1533,17 @@
         );
 
         const parameterList = params
-          ? params
-              .split(",")
+          ? this.#splitArguments(params)
               .map((value) => value.trim())
               .filter(Boolean)
           : [];
 
+        const FnCtor = isAsync
+          ? TemplateEngine.#ASYNC_FUNCTION
+          : Function;
+
         try {
-          methods[name] = new Function(
+          methods[name] = new FnCtor(
             ...parameterList,
             body,
           );
@@ -1329,6 +1570,7 @@
           if (!element.hasAttribute("data-for")) return;
 
           bindings.loops.push({
+            id: String(++this.#loopCounter),
             element,
             expression:
               element.getAttribute("data-for")?.trim() ||
@@ -1489,11 +1731,11 @@
       }
 
       for (const loop of bindings.loops) {
-        this.#renderLoop(loop, context);
+        this.#renderLoop(loop, context, state);
       }
     }
 
-    #renderLoop(loop, parentContext) {
+    #renderLoop(loop, parentContext, state = null) {
       let parsed;
 
       try {
@@ -1511,14 +1753,18 @@
         parentContext,
       );
 
+      if (state) {
+        state.refsCache = null;
+      }
+
       if (loop.parent) {
         const elementsToRemove = [];
 
         for (const child of [...loop.parent.children]) {
           if (
-            child.hasAttribute(
+            child.getAttribute(
               "data-template-engine-loop-item",
-            )
+            ) === loop.id
           ) {
             elementsToRemove.push(child);
           }
@@ -1542,7 +1788,7 @@
         clone.removeAttribute("data-template-engine-loop");
         clone.setAttribute(
           "data-template-engine-loop-item",
-          "",
+          loop.id,
         );
         clone.style.display = "";
 
@@ -1557,10 +1803,14 @@
 
         clone.__templateEngineLoopContext = loopContext;
 
-        this.#renderNode(clone, {
-          ...parentContext,
-          ...loopContext,
-        });
+        this.#renderNode(
+          clone,
+          {
+            ...parentContext,
+            ...loopContext,
+          },
+          state,
+        );
 
         fragment.appendChild(clone);
       });
@@ -1571,7 +1821,7 @@
       );
     }
 
-    #renderNode(node, context) {
+    #renderNode(node, context, state = null) {
       if (!node || node.nodeType !== Node.ELEMENT_NODE) {
         return;
       }
@@ -1586,6 +1836,7 @@
             element.hasAttribute("data-for")
           ) {
             nestedLoops.push({
+              id: String(++this.#loopCounter),
               element,
               expression:
                 element.getAttribute("data-for")?.trim() ||
@@ -1598,7 +1849,7 @@
       );
 
       for (const loop of nestedLoops) {
-        this.#renderLoop(loop, context);
+        this.#renderLoop(loop, context, state);
       }
 
       const isInsideNestedLoop = (element) => {
@@ -1654,6 +1905,17 @@
             );
 
             if (property === "class") {
+              if (
+                !element.hasAttribute(
+                  "data-template-engine-base-class",
+                )
+              ) {
+                element.setAttribute(
+                  "data-template-engine-base-class",
+                  element.getAttribute("class") || "",
+                );
+              }
+
               const baseClass =
                 element.getAttribute(
                   "data-template-engine-base-class",
@@ -1682,23 +1944,14 @@
     }
 
     #applyAttribute(element, attribute, value) {
-      const propertyAttributes = new Set([
-        "value",
-        "checked",
-        "disabled",
-        "selected",
-        "readonly",
-        "required",
-        "hidden",
-        "open",
-        "multiple",
-        "autofocus",
-      ]);
+      if (
+        TemplateEngine.#PROPERTY_ATTRIBUTES.has(attribute)
+      ) {
+        const root = element.getRootNode?.();
 
-      if (propertyAttributes.has(attribute)) {
         if (
           attribute === "value" &&
-          document.activeElement === element
+          root?.activeElement === element
         ) {
           return;
         }
@@ -1734,15 +1987,22 @@
 
       if (!state) return;
 
-      let loopContext = {};
+      const loopContexts = [];
       let current = target;
 
       while (current && current !== state.shadow) {
         if (current.__templateEngineLoopContext) {
-          loopContext = current.__templateEngineLoopContext;
-          break;
+          loopContexts.push(
+            current.__templateEngineLoopContext,
+          );
         }
         current = current.parentElement;
+      }
+
+      const loopContext = {};
+
+      for (let i = loopContexts.length - 1; i >= 0; i--) {
+        Object.assign(loopContext, loopContexts[i]);
       }
 
       const context = {
@@ -1877,12 +2137,31 @@
 
         const keys = Object.keys(context);
         const values = Object.values(context);
+        const cacheKey = `${keys.join(",")}\0${expression}`;
 
-        return new Function(
-          ...keys,
-          `"use strict"; return (${expression});`,
-        )(...values);
-      } catch {
+        let fn = this.#exprCache.get(cacheKey);
+
+        if (!fn) {
+          if (this.#exprCache.size > 500) {
+            this.#exprCache.clear();
+          }
+
+          fn = new Function(
+            ...keys,
+            `"use strict"; return (${expression});`,
+          );
+          this.#exprCache.set(cacheKey, fn);
+        }
+
+        return fn(...values);
+      } catch (error) {
+        console.warn(
+          new TemplateEngineExpressionError(
+            `Failed to evaluate "${expression}": ` +
+              error.message,
+            { cause: error },
+          ),
+        );
         return undefined;
       }
     }
