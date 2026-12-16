@@ -1,0 +1,71 @@
+<template data-component="data-table" data-script>
+  <style>
+    :host {
+      display: block;
+      width: 100%;
+      margin: 1rem 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    .table-container {
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid #1a202c;
+      border-radius: 8px;
+      background: #0d1117;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+
+    th {
+      padding: 0.85rem 1.25rem;
+      color: #64748b;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      border-bottom: 1px solid #1e293b;
+      background: #0d1117;
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 1rem 1.25rem;
+      color: #cbd5e1;
+      font-size: 0.85rem;
+      border-bottom: 1px solid #161f2e;
+      vertical-align: middle;
+      line-height: 1.5;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    .cell-code-accent {
+      color: #e5a03d;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+    }
+
+    .cell-code-type {
+      color: #4ade80;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+    }
+  </style>
+
+  <div class="table-container">
+    <table>
+      <thead>
+        <tr data-ref="headerRow"></tr>
+      </thead>
+      <tbody data-ref="body"></tbody>
+    </table>
+  </div>
+</template>

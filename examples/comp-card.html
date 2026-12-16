@@ -1,0 +1,53 @@
+<template data-component="comp-card">
+  <style>
+    :host {
+      display: block;
+      min-width: 0;
+      border: 1px solid #202330;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #10131a;
+    }
+
+    .card {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .preview {
+      min-height: 190px;
+      padding: 1.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at center, rgba(240,160,48,.055), transparent 55%),
+        #0d1016;
+      border-bottom: 1px solid #202330;
+    }
+
+    .info {
+      min-width: 0;
+    }
+
+    ::slotted([slot="preview"]) {
+      width: 100%;
+    }
+
+    ::slotted([slot="info"]) {
+      display: block;
+      width: 100%;
+    }
+  </style>
+
+  <div class="card">
+    <div class="preview">
+      <slot name="preview"></slot>
+    </div>
+
+    <div class="info">
+      <slot name="info"></slot>
+    </div>
+  </div>
+</template>

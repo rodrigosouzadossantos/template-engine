@@ -1,0 +1,153 @@
+<template data-component="ui-tabs" data-helpers="tab-panel">
+  <style>
+    :host {
+      display: block;
+      width: 100%;
+    }
+
+    .tabs-container {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      background: #13161f;
+      border: 1px solid #202330;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .tabs-nav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      background: #1a1d26;
+      border-bottom: 1px solid #202330;
+      gap: .25rem;
+      padding: .5rem .5rem 0;
+    }
+
+    .tab-btn {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      color: #6c7186;
+      padding: .6rem 1.1rem;
+      font-size: .78rem;
+      font-weight: 700;
+      font-family: 'Space Grotesk', sans-serif;
+      cursor: pointer;
+      border-radius: 6px 6px 0 0;
+      transition: .18s ease;
+      border-bottom: 2px solid transparent;
+    }
+
+    .tab-btn:hover {
+      color: #e4e6ed;
+      background: rgba(255,255,255,.025);
+    }
+
+    .tab-btn.active {
+      color: #f0a030;
+      background: #13161f;
+      border-bottom-color: #f0a030;
+    }
+
+    .tabs-content {
+      padding: 1rem;
+      min-width: 0;
+    }
+
+    /*
+     * tab-panel is intentionally a light-DOM helper.
+     * The panel itself is directly slotted, so ::slotted can hide/show it.
+     */
+    ::slotted(tab-panel) {
+      display: none !important;
+      width: 100%;
+    }
+
+    ::slotted(tab-panel[active]) {
+      display: block !important;
+    }
+  </style>
+
+  <div class="tabs-container">
+    <div class="tabs-nav" data-ref="navBar"></div>
+
+    <div class="tabs-content">
+      <slot data-ref="contentSlot"></slot>
+    </div>
+  </div>
+
+  <script data-script>
+    function onMount() {
+      const navBar = this.refs.navBar;
+      const slot = this.refs.contentSlot;
+
+      const build = () => {
+        const panels = Array.from(
+          this.children
+        ).filter(
+          child => child.tagName.toLowerCase() === 'tab-panel'
+        );
+
+        navBar.replaceChildren();
+
+        if (!panels.length) return;
+
+        let activePanel = panels.find(
+          panel => panel.hasAttribute('active')
+        );
+
+        if (!activePanel) {
+          activePanel = panels[0];
+          activePanel.setAttribute('active', '');
+        }
+
+        const buttons = [];
+
+        panels.forEach((panel, index) => {
+          const button = document.createElement('button');
+
+          button.type = 'button';
+          button.className = 'tab-btn';
+          button.textContent =
+            panel.getAttribute('label') ||
+            `Tab ${index + 1}`;
+
+          const activate = () => {
+            panels.forEach(item =>
+              item.removeAttribute('active')
+            );
+
+            buttons.forEach(item =>
+              item.classList.remove('active')
+            );
+
+            panel.setAttribute('active', '');
+            button.classList.add('active');
+
+            this.emit('tab-change', {
+              label:
+                panel.getAttribute('label') ||
+                `Tab ${index + 1}`,
+              index,
+              panel
+            });
+          };
+
+          if (panel === activePanel) {
+            button.classList.add('active');
+          }
+
+          button.addEventListener('click', activate);
+
+          buttons.push(button);
+          navBar.appendChild(button);
+        });
+      };
+
+      queueMicrotask(build);
+      slot?.addEventListener('slotchange', build);
+    }
+  </script>
+</template>

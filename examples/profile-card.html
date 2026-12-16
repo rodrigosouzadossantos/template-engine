@@ -1,0 +1,72 @@
+<template data-component="profile-card">
+  <style>
+    :host {
+      display: block;
+      width: 100%;
+      max-width: 420px;
+    }
+
+    .card {
+      padding: 1rem;
+      border: 1px solid #292d3a;
+      border-radius: 9px;
+      background: #13161f;
+      color: #e4e6ed;
+    }
+
+    .top {
+      display: flex;
+      align-items: center;
+      gap: .8rem;
+    }
+
+    img {
+      width: 56px;
+      height: 56px;
+      object-fit: cover;
+      border-radius: 50%;
+      border: 2px solid #303544;
+    }
+
+    h3 {
+      margin: 0;
+      font-size: 1rem;
+    }
+
+    .role {
+      margin-top: .15rem;
+      color: #f0a030;
+      font-size: .75rem;
+      font-weight: 700;
+    }
+
+    .bio {
+      color: #858ca0;
+      font-size: .8rem;
+      margin: .85rem 0;
+    }
+
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+    }
+  </style>
+
+  <div class="card">
+    <div class="top">
+      <img :src="avatar" :alt="name">
+      <div>
+        <h3><span data-spot="name"/></h3>
+        <div class="role"><span data-spot="role"/></div>
+      </div>
+    </div>
+
+    <div class="bio">
+      <span data-spot="bio"/>
+    </div>
+
+    <div class="actions">
+      <slot name="actions"></slot>
+    </div>
+  </div>
+</template>

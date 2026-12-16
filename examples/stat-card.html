@@ -1,0 +1,128 @@
+<template
+  data-component="stat-card"
+  data-styles="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"
+>
+  <style>
+    :host {
+      display: block;
+      width: 100%;
+    }
+
+    .card {
+      display: flex;
+      align-items: center;
+      gap: .9rem;
+      padding: 1rem;
+      border: 1px solid #292d3a;
+      border-radius: 9px;
+      background: #13161f;
+    }
+
+    .icon-wrap {
+      width: 38px;
+      height: 38px;
+      flex: 0 0 38px;
+      display: grid;
+      place-items: center;
+      border-radius: 8px;
+    }
+
+    .icon {
+      font-size: 1rem;
+      line-height: 1;
+    }
+
+    .info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .label {
+      color: #747b91;
+      font-size: .72rem;
+      line-height: 1.3;
+    }
+
+    .value {
+      margin-top: .1rem;
+      color: #e4e6ed;
+      font-size: 1.15rem;
+      font-weight: 800;
+      line-height: 1.35;
+    }
+
+    .trend {
+      display: inline-flex;
+      align-items: center;
+      margin-top: .2rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: .72rem;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+
+    .up {
+      color: #65d68b;
+    }
+
+    .down {
+      color: #ef6b73;
+    }
+
+    .trend-icon {
+      margin-right: 2px;
+      font-size: .65rem;
+    }
+  </style>
+
+  <div class="card">
+    <div
+      class="icon-wrap"
+      :style="'background:' + color + '18'"
+    >
+      <i
+        class="icon fa-solid"
+        :class="'fa-' + icon"
+        :style="'color:' + color"
+      ></i>
+    </div>
+
+    <div class="info">
+      <span
+        class="label"
+        data-spot="label"
+      ></span>
+
+      <span
+        class="value"
+        data-spot="value"
+      ></span>
+
+      <span
+        class="trend"
+        :class="Number(trend) >= 0 ? 'up' : 'down'"
+        data-if="trend !== null && trend !== undefined"
+      >
+        <i
+          class="trend-icon"
+          :class="Number(trend) >= 0 ? 'fa-solid fa-arrow-up' : 'fa-solid fa-arrow-down'"
+        ></i>
+        <span data-spot="trend"></span>
+      </span>
+    </div>
+  </div>
+
+  <script data-script>
+    function onMount() {
+      const props = this.getProps();
+
+      if (props.trend !== null && props.trend !== undefined) {
+        this.setProps({
+          trend: Number(props.trend)
+        });
+      }
+    }
+  </script>
+</template>

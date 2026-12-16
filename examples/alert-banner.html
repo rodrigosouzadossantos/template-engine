@@ -1,0 +1,69 @@
+<template data-component="alert-banner">
+  <style>
+    :host {
+      display: block;
+      width: 100%;
+    }
+
+    .alert {
+      display: flex;
+      align-items: center;
+      gap: .75rem;
+      padding: .75rem .9rem;
+      border: 1px solid;
+      border-radius: 7px;
+      font-size: .8rem;
+    }
+
+    .success {
+      color: #65d68b;
+      background: rgba(101,214,139,.08);
+      border-color: rgba(101,214,139,.25);
+    }
+
+    .error {
+      color: #ef6b73;
+      background: rgba(239,107,115,.08);
+      border-color: rgba(239,107,115,.25);
+    }
+
+    .warning {
+      color: #f6c453;
+      background: rgba(246,196,83,.08);
+      border-color: rgba(246,196,83,.25);
+    }
+
+    .message {
+      flex: 1;
+    }
+
+    button {
+      border: 0;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      font-size: 1rem;
+      opacity: .7;
+    }
+
+    button:hover {
+      opacity: 1;
+    }
+  </style>
+
+  <div class="alert" :class="type">
+    <div class="message"><span data-spot="message"/></div>
+    <button type="button" @click="dismiss">×</button>
+  </div>
+
+  <script data-script>
+    function dismiss() {
+      this.emit('dismiss', {
+        type: this._props.type,
+        message: this._props.message
+      });
+
+      this.remove();
+    }
+  </script>
+</template>

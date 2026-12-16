@@ -1,0 +1,145 @@
+<template data-component="code-box">
+  <style>
+    :host {
+      display: block;
+      width: 100%;
+      margin: 1.25rem 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    .code-container {
+      position: relative;
+      background: #0d1117;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      padding: 1.2rem 1.4rem;
+      overflow-x: auto;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+    }
+
+    pre {
+      margin: 0;
+      padding: 0;
+      font-size: 0.85rem;
+      line-height: 1.6;
+      color: #e6edf3;
+      white-space: pre;
+    }
+
+    /* Syntax Highlighting Tokens */
+    .kw {
+      color: #ff7b72;
+      font-weight: 600;
+    }
+
+    .val {
+      color: #a5d653;
+    }
+
+    .fn {
+      color: #d2a8ff;
+    }
+
+    .cm {
+      color: #8b949e;
+      font-style: italic;
+    }
+
+    .builtin {
+      color: #79c0ff;
+    }
+
+    .prop {
+      color: #ffa657;
+    }
+  </style>
+
+  <div class="code-container">
+    <pre><code data-ref="output"></code></pre>
+  </div>
+
+  <script data-script>
+    function escapeHTML(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .split('&').join('&amp;')
+        .split('<').join('&lt;')
+        .split('>').join('&gt;')
+        .split('"').join('&quot;')
+        .split("'").join('&#039;');
+    }
+
+    function onMount() {
+      var output = this.refs.output;
+      if (!output) return;
+
+      // Use innerHTML instead of textContent to preserve HTML tags
+      var rawCode = this.innerHTML || '';
+
+      // Normalize indentation
+      var lines = rawCode.replace(/^\r?\n|\r?\n\s*$/g, '').split('\n');
+      var minIndent = Infinity;
+
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        if (line.trim().length > 0) {
+          var match = line.match(/^(\s*)/);
+          if (match && match[1].length < minIndent) {
+            minIndent = match[1].length;
+          }
+        }
+      }
+
+      if (minIndent !== Infinity && minIndent > 0) {
+        for (var j = 0; j < lines.length; j++) {
+          lines[j] = lines[j].slice(minIndent);
+        }
+      }
+
+      var cleaned = lines.join('\n');
+      output.innerHTML = this.highlightJS(cleaned);
+    }
+
+    function highlightJS(code) {
+      var self = this;
+      var tokens = [];
+
+      // Mask string literals, comments, and template strings
+      var masked = code.replace(/(\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'])*'|"(?:\\.|[^"])*"|`(?:\\.|[^`])*`)/g, function(match) {
+        var idx = tokens.length;
+        var cls = 'val';
+        if (match.indexOf('//') === 0 || match.indexOf('/*') === 0) {
+          cls = 'cm';
+        }
+        tokens.push('<span class="' + cls + '">' + self.escapeHTML(match) + '</span>');
+        return '___TOKEN_' + idx + '___';
+      });
+
+      // Escape base HTML characters in the surrounding code
+      masked = this.escapeHTML(masked);
+
+      // Keywords
+      var keywords = 'const|let|var|function|return|if|else|for|while|class|extends|async|await|new|this|typeof|instanceof|import|export|default|try|catch|finally|throw|null|undefined|true|false';
+      var kwRegex = new RegExp('\\b(' + keywords + ')\\b', 'g');
+      masked = masked.replace(kwRegex, '<span class="kw">$1</span>');
+
+      // Built-in constructors and objects
+      var builtins = 'TemplateEngine|HTMLElement|CustomEvent|document|window|console|Object|Array|String|Number|Boolean|JSON|Promise|Set|Map';
+      var builtinRegex = new RegExp('\\b(' + builtins + ')\\b', 'g');
+      masked = masked.replace(builtinRegex, '<span class="builtin">$1</span>');
+
+      // Method and function invocations
+      masked = masked.replace(/\b([A-Za-z_$][\w$]*)\s*(?=\()/g, '<span class="fn">$1</span>');
+
+      // Object properties
+      masked = masked.replace(/\.([A-Za-z_$][\w$]*)/g, '.<span class="prop">$1</span>');
+
+      // Restore tokens
+      masked = masked.replace(/___TOKEN_(\d+)___/g, function(match, id) {
+        return tokens[Number(id)];
+      });
+
+      return masked;
+    }
+  </script>
+</template>

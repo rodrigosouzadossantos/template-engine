@@ -1,0 +1,39 @@
+{
+  "name": "template-engine-demo",
+  "version": "1.0.3",
+  "private": true,
+  "description": "An ultra-lightweight zero-dependency reactive Web Components framework.",
+  "keywords": [
+    "template-engine",
+    "web-components",
+    "shadow-dom",
+    "vanilla-js",
+    "zero-dependency"
+  ],
+  "license": "MIT",
+  "author": "Rodrigo Souza dos Santos",
+  "type": "module",
+  "scripts": {
+    "prebuild": "npm run clean",
+    "build": "rollup -c",
+    "clean": "node clean.js",
+    "postinstall": "npx sort-package-json",
+    "start": "node server.mjs"
+  },
+  "devDependencies": {
+    "@rollup/plugin-node-resolve": "^16.0.3",
+    "@rollup/plugin-swc": "^0.4.1",
+    "@rollup/plugin-terser": "^1.0.0",
+    "cssnano": "^9.0.2",
+    "glob": "^13.0.6",
+    "html-minifier-terser": "^7.2.0",
+    "picocolors": "^1.1.1",
+    "playwright": "^1.63.0",
+    "rollup": "^4.63.1",
+    "rollup-plugin-copy": "^3.5.0",
+    "rollup-plugin-postcss": "^4.0.2"
+  },
+  "allowScripts": {
+    "@swc/core@1.16.2": true
+  }
+}
