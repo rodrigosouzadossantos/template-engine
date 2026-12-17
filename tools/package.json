@@ -20,6 +20,7 @@
     "check:fast": "bash check.sh --fast",
     "clean": "node clean.js",
     "commit": "bash commit.sh",
+    "fmt": "biome format --write ../src/template-engine.js",
     "postinstall": "npx sort-package-json",
     "start": "node server.mjs",
     "test": "node --test ../tests/template-engine.test.mjs"

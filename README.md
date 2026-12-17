@@ -257,17 +257,20 @@ Run the compact verification suite (prints one summary line per check
 and only emits details on failure):
 
 ```bash
-# Full check: Biome lint, <= 69-col wrap, bash -n, py AST, tests, build
+# Full check: lint, fmt, <= 69 cols, emoji, bash -n, py AST, tests, build
 npm --prefix tools run check
 
 # Fast check (skip Rollup dist/ build)
 npm --prefix tools run check:fast
 
-# Selective checks directly via Bash
-bash tools/check.sh --only=lint,test
+# Format src/template-engine.js via Biome
+npm --prefix tools run fmt
 
-# Stage, SSH-sign commit, and verify tree/signature in one call
-bash tools/commit.sh -m "feat(scope): summary" -- file1 file2
+# Selective checks directly via Bash
+bash tools/check.sh --only=lint,fmt,test
+
+# Optional pre-commit --check, stage, SSH-sign commit, and verify
+bash tools/commit.sh --check -m "feat(scope): summary" -- f1 f2
 ```
 
 ---

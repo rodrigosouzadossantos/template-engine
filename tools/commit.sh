@@ -8,6 +8,7 @@ cd "${ROOT_DIR}"
 subject=""
 body=""
 all=0
+run_chk=0
 files=()
 after_sep=0
 
@@ -24,6 +25,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --all)
       all=1
+      shift
+      ;;
+    --check)
+      run_chk=1
       shift
       ;;
     -m)
@@ -54,9 +59,13 @@ done
 if [ -z "${subject}" ] || {
   [ "${all}" -eq 0 ] && [ "${#files[@]}" -eq 0 ]
 }; then
-  printf "Usage: bash tools/commit.sh -m <subject> " >&2
-  printf "[-b <body>] (--all | -- <files...>)\n" >&2
+  printf "Usage: bash tools/commit.sh [--check] " >&2
+  printf "-m <subject> [-b <body>] (--all | -- <files...>)\n" >&2
   exit 2
+fi
+
+if [ "${run_chk}" -eq 1 ]; then
+  bash "${TOOLS_DIR}/check.sh" --fast
 fi
 
 if [ "${all}" -eq 1 ]; then
@@ -82,7 +91,8 @@ fi
 
 hash=$(git rev-parse --short HEAD)
 stat=$(
-  git diff-tree --root --no-commit-id --shortstat -r HEAD
+  git diff-tree --root --no-commit-id --shortstat -r HEAD |
+    sed 's/^ *//'
 )
 raw=$(git cat-file -p HEAD)
 

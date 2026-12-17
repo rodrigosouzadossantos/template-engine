@@ -75,30 +75,23 @@ check_lint() {
   return 1
 }
 
+check_fmt() {
+  run_check "fmt" "src/template-engine.js" \
+    biome format src/template-engine.js
+}
+
 check_cols() {
-  local t0 t1 ms bad count diff_bad
+  local t0 t1 ms bad count
   t0=$(now_ms)
   bad=$(
     awk '
       length($0) > 69 {
         printf "%s:%d (%d cols)\n", FILENAME, FNR, length($0)
       }
-    ' tests/template-engine.test.mjs \
-      tools/check.sh tools/commit.sh
+    ' src/template-engine.js \
+      tests/template-engine.test.mjs \
+      tools/check.sh tools/commit.sh | sed '/^$/d'
   )
-  diff_bad=$(
-    git diff -U0 src/template-engine.js |
-      awk '
-        /^\+[^+]/ && length($0) - 1 > 69 {
-          printf "src/template-engine.js (%d cols)\n",
-            length($0) - 1
-        }
-      '
-  )
-  if [ -n "${diff_bad}" ]; then
-    bad=$(printf "%s\n%s" "${bad}" "${diff_bad}")
-  fi
-  bad=$(printf "%s" "${bad}" | sed '/^$/d')
   t1=$(now_ms)
   ms=$((t1 - t0))
 
@@ -113,6 +106,27 @@ check_cols() {
     "${count}" "$(fmt_time "${ms}")"
   printf "%s\n" "${bad}"
   return 1
+}
+
+check_emoji() {
+  local py_code
+  py_code="import glob,sys
+paths=glob.glob('docs/adr/*.md')+[
+  'src/template-engine.js','src/template-engine.css',
+  'tests/template-engine.test.mjs','tools/check.sh',
+  'tools/commit.sh','README.md']
+bad=[]
+for p in paths:
+  t=open(p,encoding='utf-8').read()
+  for ch in t:
+    o=ord(ch)
+    if (0x1F300<=o<=0x1FAFF or 0x2600<=o<=0x27BF
+        or o in (0xFE0F,0x200D)):
+      bad.append(f'{p}: U+{o:04X}')
+if bad:
+  print('\\n'.join(bad))
+  sys.exit(1)"
+  run_check "emoji" "0 emojis" python3 -B -c "${py_code}"
 }
 
 check_sh() {
@@ -191,12 +205,12 @@ check_build() {
   return 1
 }
 
-CHECKS=(lint cols sh py test build)
+CHECKS=(lint fmt cols emoji sh py test build)
 
 for arg in "$@"; do
   case "${arg}" in
     --fast)
-      CHECKS=(lint cols sh py test)
+      CHECKS=(lint fmt cols emoji sh py test)
       ;;
     --only=*)
       IFS=',' read -r -a CHECKS <<< "${arg#--only=}"
@@ -210,7 +224,7 @@ done
 
 for name in "${CHECKS[@]}"; do
   case "${name}" in
-    lint|cols|sh|py|test|build) ;;
+    lint|fmt|cols|emoji|sh|py|test|build) ;;
     *)
       printf "Unknown check: %s\n" "${name}" >&2
       exit 2
