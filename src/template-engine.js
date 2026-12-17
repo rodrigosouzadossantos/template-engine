@@ -85,11 +85,13 @@
       if (document.readyState === "loading") {
         document.addEventListener(
           "DOMContentLoaded",
-          () => this.instance.#init(),
+          () => TemplateEngine.instance.#init(),
           { once: true },
         );
       } else {
-        queueMicrotask(() => this.instance.#init());
+        queueMicrotask(() =>
+          TemplateEngine.instance.#init(),
+        );
       }
     }
 
@@ -138,14 +140,9 @@
       return value;
     }
 
-    #getComponentContext(component) {
-      const state = this.#getState(component);
-      return state?.proxy || component;
-    }
-
     #createComponentProxy(component, state) {
       const proxy = new Proxy(component, {
-        get(target, property, receiver) {
+        get(target, property, _receiver) {
           if (property === "_props") return state.props;
           if (property === "_methods") return state.methods;
           if (property === "_shadow") return state.shadow;
@@ -153,12 +150,7 @@
             return state.container;
           }
 
-          if (
-            Object.prototype.hasOwnProperty.call(
-              state.methods,
-              property,
-            )
-          ) {
+          if (Object.hasOwn(state.methods, property)) {
             return state.methods[property];
           }
 
@@ -346,9 +338,7 @@
         const importRegex =
           /(?:\/\*[\s\S]*?\*\/)|(?:\/\/[^\n]*)|@import\s+(?:url\(\s*['"]?([^'")]+)['"]?\s*\)|['"]([^'"]+)['"])\s*;/g;
 
-        let match;
-
-        while ((match = importRegex.exec(cssText))) {
+        for (const match of cssText.matchAll(importRegex)) {
           const url = match[1] || match[2];
 
           if (!url) continue;
@@ -544,7 +534,7 @@
       this.#waitingComponents.delete(name);
 
       for (const element of waiting) {
-        if (!element || !element.isConnected) continue;
+        if (!element?.isConnected) continue;
         this.#scanAndLoad(element);
       }
     }
@@ -600,9 +590,9 @@
         .split(",")
         .map((value) => value.trim().toLowerCase())
         .filter(Boolean)
-        .forEach((helper) =>
-          this.#knownHelpers.add(helper),
-        );
+        .forEach((helper) => {
+          this.#knownHelpers.add(helper);
+        });
 
       const stylesheets =
         templateElement
@@ -728,7 +718,7 @@
         disconnectedCallback() {
           const state = engine.#getState(this);
 
-          if (state && state.mounted && !state.destroyed) {
+          if (state?.mounted && !state.destroyed) {
             if (typeof this.onDestroy === "function") {
               this.onDestroy.call(state.proxy);
             }
@@ -957,8 +947,7 @@
       const state = this.#getState(component);
 
       if (
-        !state ||
-        !state.ready ||
+        !state?.ready ||
         state.mounted ||
         state.destroyed
       ) {
@@ -996,7 +985,7 @@
     async #waitForAssets(root) {
       const waits = [];
 
-      if (document.fonts && document.fonts.ready) {
+      if (document.fonts?.ready) {
         waits.push(document.fonts.ready.catch(() => {}));
       }
 
@@ -1045,7 +1034,7 @@
 
           cssText = cssText.replace(
             /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi,
-            (match, quote, resourceURL) => {
+            (match, _quote, resourceURL) => {
               const value = resourceURL.trim();
               if (
                 !value ||
@@ -1191,7 +1180,7 @@
               /@import\s+(?:url\(\s*['"]?([^'")]+)['"]?\s*\)|['"]([^'"]+)['"])\s*;/gi;
             processedText = processedText.replace(
               importRegex,
-              (match, url1, url2) => {
+              (_match, url1, url2) => {
                 const url = (url1 || url2).trim();
                 if (url) extractedUrls.push(url);
                 return "";
@@ -1249,7 +1238,7 @@
 
       try {
         element = new Constructor();
-      } catch (error) {
+      } catch {
         element = document.createElement(name);
       }
 
