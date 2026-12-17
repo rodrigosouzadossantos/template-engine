@@ -109,6 +109,12 @@
       right: "ArrowRight",
     });
 
+    static #IMPORT_PATTERN =
+      "(?:\\/\\*[\\s\\S]*?\\*\\/)"
+      + "|(?:\\/\\/[^\\n]*)"
+      + "|@import\\s+(?:url\\(\\s*['\"]?([^'\")]+)"
+      + "['\"]?\\s*\\)|['\"]([^'\"]+)['\"])\\s*;";
+
     #registry = new Map();
     #loadingTrack = new Set();
     #waitingComponents = new Map();
@@ -152,7 +158,6 @@
         methods: {},
 
         bindings: {
-          spots: [],
           texts: [],
           attrs: [],
           models: [],
@@ -164,7 +169,6 @@
         initialized: false,
         mounted: false,
         destroyed: false,
-        stylesInjected: false,
         ready: false,
         readyPromise: null,
         renderScheduled: false,
@@ -184,9 +188,8 @@
     }
 
     #resolveComponent(value) {
-      if (value && this.#proxyComponents.has(value)) {
+      if (value && this.#proxyComponents.has(value))
         return this.#proxyComponents.get(value);
-      }
 
       return value;
     }
@@ -197,13 +200,11 @@
           if (property === "_props") return state.props;
           if (property === "_methods") return state.methods;
           if (property === "_shadow") return state.shadow;
-          if (property === "_container") {
+          if (property === "_container")
             return state.container;
-          }
 
-          if (Object.hasOwn(state.methods, property)) {
+          if (Object.hasOwn(state.methods, property))
             return state.methods[property];
-          }
 
           const value = Reflect.get(
             target,
@@ -211,9 +212,8 @@
             target,
           );
 
-          if (typeof value === "function") {
+          if (typeof value === "function")
             return value.bind(target);
-          }
 
           return value;
         },
@@ -239,13 +239,12 @@
 
         has(target, property) {
           if (
-            property === "_props" ||
-            property === "_methods" ||
-            property === "_shadow" ||
-            property === "_container"
-          ) {
+            property === "_props"
+            || property === "_methods"
+            || property === "_shadow"
+            || property === "_container"
+          )
             return true;
-          }
 
           return Reflect.has(target, property);
         },
@@ -260,15 +259,13 @@
       if (!root || typeof callback !== "function") return;
 
       if (
-        whatToShow & NodeFilter.SHOW_ELEMENT &&
-        root.nodeType === Node.ELEMENT_NODE
-      ) {
+        whatToShow & NodeFilter.SHOW_ELEMENT
+        && root.nodeType === Node.ELEMENT_NODE
+      )
         callback(root);
-      }
 
-      if (typeof document.createTreeWalker !== "function") {
+      if (typeof document.createTreeWalker !== "function")
         return;
-      }
 
       const walker = document.createTreeWalker(
         root,
@@ -282,9 +279,8 @@
 
         callback(currentNode);
 
-        if (!currentNode.parentNode && nextNode) {
+        if (!currentNode.parentNode && nextNode)
           walker.currentNode = nextNode;
-        }
 
         currentNode = nextNode;
       }
@@ -297,9 +293,8 @@
         root,
         NodeFilter.SHOW_ELEMENT,
         (element) => {
-          if (!result && predicate(element)) {
+          if (!result && predicate(element))
             result = element;
-          }
         },
       );
 
@@ -321,27 +316,24 @@
         NodeFilter.SHOW_ELEMENT,
         (element) => {
           if (
-            element.tagName.toLowerCase() !== "template" ||
-            !element.hasAttribute("data-component")
-          ) {
+            element.tagName.toLowerCase() !== "template"
+            || !element.hasAttribute("data-component")
+          )
             return;
-          }
 
           const name = element.dataset.component
             ?.trim()
             .toLowerCase();
 
-          if (name) {
+          if (name)
             registrations.push(
               this.#register(name, element),
             );
-          }
         },
       );
 
-      if (registrations.length) {
+      if (registrations.length)
         await Promise.all(registrations);
-      }
 
       if (document.body) {
         this.#scanAndLoad(document.body);
@@ -349,13 +341,10 @@
         if (!this.#observer) {
           this.#observer = new MutationObserver(
             (mutations) => {
-              for (const mutation of mutations) {
-                for (const node of mutation.addedNodes) {
-                  if (node.nodeType === Node.ELEMENT_NODE) {
+              for (const mutation of mutations)
+                for (const node of mutation.addedNodes)
+                  if (node.nodeType === Node.ELEMENT_NODE)
                     this.#scanAndLoad(node);
-                  }
-                }
-              }
             },
           );
 
@@ -376,18 +365,19 @@
           },
         );
 
-        if (!response.ok) {
+        if (!response.ok)
           throw new TemplateEngineLoadError(
             `HTTP ${response.status}`,
           );
-        }
 
         const cssText = await response.text();
 
         this.#extraGlobalLinks = [];
 
-        const importRegex =
-          /(?:\/\*[\s\S]*?\*\/)|(?:\/\/[^\n]*)|@import\s+(?:url\(\s*['"]?([^'")]+)['"]?\s*\)|['"]([^'"]+)['"])\s*;/g;
+        const importRegex = new RegExp(
+          TemplateEngine.#IMPORT_PATTERN,
+          "g",
+        );
 
         for (const match of cssText.matchAll(importRegex)) {
           const url = match[1] || match[2];
@@ -399,8 +389,9 @@
           const existingImport = this.#findElement(
             document.head,
             (element) =>
-              element.tagName.toLowerCase() === "link" &&
-              element.dataset.templateEngineImport === url,
+              element.tagName.toLowerCase() === "link"
+              && element.dataset.templateEngineImport
+                === url,
           );
 
           if (!existingImport) {
@@ -429,18 +420,17 @@
     }
 
     #scanAndLoad(root) {
-      if (!root || root.nodeType !== Node.ELEMENT_NODE) {
+      if (!root || root.nodeType !== Node.ELEMENT_NODE)
         return;
-      }
 
       const rootName = root.tagName.toLowerCase();
 
       if (this.#knownHelpers.has(rootName)) return;
 
       if (
-        rootName.includes("-") &&
-        !this.#registry.has(rootName) &&
-        !this.#knownHelpers.has(rootName)
+        rootName.includes("-")
+        && !this.#registry.has(rootName)
+        && !this.#knownHelpers.has(rootName)
       ) {
         this.#queueOrLoad(rootName, root);
         return;
@@ -450,9 +440,7 @@
         root,
         NodeFilter.SHOW_ELEMENT,
         (element) => {
-          if (element === root) {
-            return;
-          }
+          if (element === root) return;
 
           const tagName = element.tagName.toLowerCase();
 
@@ -465,9 +453,9 @@
             const parentName = parent.tagName.toLowerCase();
 
             if (
-              parentName.includes("-") &&
-              !this.#registry.has(parentName) &&
-              !this.#knownHelpers.has(parentName)
+              parentName.includes("-")
+              && !this.#registry.has(parentName)
+              && !this.#knownHelpers.has(parentName)
             ) {
               blockedBy = parentName;
               break;
@@ -477,12 +465,11 @@
           }
 
           if (blockedBy) {
-            if (!this.#waitingComponents.has(blockedBy)) {
+            if (!this.#waitingComponents.has(blockedBy))
               this.#waitingComponents.set(
                 blockedBy,
                 new Set(),
               );
-            }
 
             this.#waitingComponents
               .get(blockedBy)
@@ -492,21 +479,19 @@
           }
 
           if (
-            tagName.includes("-") &&
-            !this.#registry.has(tagName) &&
-            !this.#knownHelpers.has(tagName)
-          ) {
+            tagName.includes("-")
+            && !this.#registry.has(tagName)
+            && !this.#knownHelpers.has(tagName)
+          )
             this.#queueOrLoad(tagName, element);
-          }
         },
       );
     }
 
     #queueOrLoad(name, element) {
       if (this.#loadingTrack.has(name)) {
-        if (!this.#waitingComponents.has(name)) {
+        if (!this.#waitingComponents.has(name))
           this.#waitingComponents.set(name, new Set());
-        }
 
         this.#waitingComponents.get(name).add(element);
 
@@ -528,11 +513,10 @@
           cache: "no-cache",
         });
 
-        if (!response.ok) {
+        if (!response.ok)
           throw new TemplateEngineLoadError(
             `Could not load ./${name}.html: HTTP ${response.status}`,
           );
-        }
 
         const html = await response.text();
         const parser = new DOMParser();
@@ -545,26 +529,23 @@
           this.#findElement(
             parsedDocument,
             (element) =>
-              element.tagName.toLowerCase() ===
-                "template" &&
-              element.hasAttribute("data-component"),
-          ) ||
-          this.#findElement(
+              element.tagName.toLowerCase() === "template"
+              && element.hasAttribute("data-component"),
+          )
+          || this.#findElement(
             parsedDocument,
             (element) =>
               element.tagName.toLowerCase() === "template",
           );
 
-        if (!template) {
+        if (!template)
           throw new TemplateEngineTemplateError(
             `No <template> found in ./${name}.html`,
           );
-        }
 
         const templateName =
-          template.dataset.component
-            ?.trim()
-            .toLowerCase() || name;
+          template.dataset.component?.trim().toLowerCase()
+          || name;
 
         await this.#register(templateName, template);
         this.#releaseWaiting(templateName);
@@ -594,11 +575,15 @@
       const raw = moduleSpec.trim() || `./${name}.js`;
 
       try {
-        const moduleUrl = new URL(raw, document.baseURI).href;
+        const moduleUrl = new URL(raw, document.baseURI)
+          .href;
         const mod = await import(moduleUrl);
         const methods = {};
 
-        if (mod?.default && typeof mod.default === "object") {
+        if (
+          mod?.default
+          && typeof mod.default === "object"
+        ) {
           for (const [key, val] of Object.entries(
             mod.default,
           )) {
@@ -610,18 +595,17 @@
 
         for (const [key, val] of Object.entries(mod)) {
           if (
-            key !== "default" &&
-            typeof val === "function"
-          ) {
+            key !== "default"
+            && typeof val === "function"
+          )
             methods[key] = val;
-          }
         }
 
         return methods;
       } catch (error) {
         console.error(
-          `[TemplateEngine] Failed to load module ` +
-            `"${raw}" for <${name}>:`,
+          `[TemplateEngine] Failed to load module `
+            + `"${raw}" for <${name}>:`,
           error,
         );
         return {};
@@ -649,12 +633,11 @@
       let dataScript = "";
       let moduleMethods = {};
 
-      if (templateElement.hasAttribute("data-module")) {
+      if (templateElement.hasAttribute("data-module"))
         moduleMethods = await this.#loadModuleMethods(
           templateElement.getAttribute("data-module") || "",
           name,
         );
-      }
 
       if (templateElement.hasAttribute("data-script")) {
         try {
@@ -665,11 +648,12 @@
             },
           );
 
-          if (!scriptResponse.ok) {
+          if (!scriptResponse.ok)
             throw new TemplateEngineLoadError(
-              `Could not load companion script ./${name}.js: HTTP ${scriptResponse.status}`,
+              `Could not load companion script `
+                + `./${name}.js: HTTP `
+                + scriptResponse.status,
             );
-          }
 
           dataScript = await scriptResponse.text();
         } catch (scriptError) {
@@ -716,8 +700,8 @@
       const scriptElement = this.#findElement(
         templateElement.content,
         (element) =>
-          element.tagName.toLowerCase() === "script" &&
-          element.hasAttribute("data-script"),
+          element.tagName.toLowerCase() === "script"
+          && element.hasAttribute("data-script"),
       );
 
       const scriptText = scriptElement?.textContent || "";
@@ -746,18 +730,15 @@
         templateElement.content,
         NodeFilter.SHOW_ELEMENT,
         (element) => {
-          if (this.#findModelAttr(element)) {
-            hasModel = true;
-          }
+          if (this.#findModelAttr(element)) hasModel = true;
 
-          for (const attribute of element.attributes) {
+          for (const attribute of element.attributes)
             if (attribute.name.startsWith("@")) {
               const base = attribute.name
                 .slice(1)
                 .split(".")[0];
               if (base) eventTypes.add(base);
             }
-          }
         },
       );
 
@@ -818,16 +799,17 @@
           state.readyPromise
             .then(() => {
               if (
-                !engine.#getState(this) ||
-                state.destroyed
-              ) {
+                !engine.#getState(this)
+                || state.destroyed
+              )
                 return;
-              }
+
               engine.#mountComponent(this);
             })
             .catch((error) => {
               console.error(
-                `[TemplateEngine] Component <${name}> initialization failed:`,
+                `[TemplateEngine] Component <${name}> `
+                  + "initialization failed:",
                 error,
               );
             });
@@ -837,9 +819,9 @@
           const state = engine.#getState(this);
 
           if (state?.mounted && !state.destroyed) {
-            if (typeof this.onDestroy === "function") {
+            if (typeof this.onDestroy === "function")
               this.onDestroy.call(state.proxy);
-            }
+
             state.destroyed = true;
             state.mounted = false;
           }
@@ -863,13 +845,10 @@
           const component = engine.#resolveComponent(this);
           const state = engine.#getState(component);
 
-          if (!state) {
-            return;
-          }
+          if (!state) return;
 
-          if (!state.pendingPrevProps) {
+          if (!state.pendingPrevProps)
             state.pendingPrevProps = { ...state.props };
-          }
 
           state.pendingNewProps = {
             ...(state.pendingNewProps || {}),
@@ -881,9 +860,8 @@
             ...newProps,
           };
 
-          if (state.mounted) {
+          if (state.mounted)
             engine.#scheduleRender(component);
-          }
         }
 
         getProps() {
@@ -899,11 +877,10 @@
           const component = engine.#resolveComponent(this);
 
           if (
-            !component ||
-            typeof component.dispatchEvent !== "function"
-          ) {
+            !component
+            || typeof component.dispatchEvent !== "function"
+          )
             return;
-          }
 
           component.dispatchEvent(
             new CustomEvent(name, {
@@ -918,13 +895,8 @@
           const component = engine.#resolveComponent(this);
           const state = engine.#getState(component);
 
-          if (!state?.shadow) {
-            return {};
-          }
-
-          if (state.refsCache) {
-            return state.refsCache;
-          }
+          if (!state?.shadow) return {};
+          if (state.refsCache) return state.refsCache;
 
           const refs = {};
 
@@ -932,9 +904,8 @@
             state.shadow,
             NodeFilter.SHOW_ELEMENT,
             (element) => {
-              if (element.hasAttribute("data-ref")) {
+              if (element.hasAttribute("data-ref"))
                 refs[element.dataset.ref] = element;
-              }
             },
           );
 
@@ -971,9 +942,8 @@
       name,
     ) {
       try {
-        if (this.#masterStylesPromise) {
+        if (this.#masterStylesPromise)
           await this.#masterStylesPromise;
-        }
 
         await this.#injectComponentStyles(
           component,
@@ -1004,9 +974,8 @@
           );
         }
 
-        if (moduleMethods) {
+        if (moduleMethods)
           Object.assign(state.methods, moduleMethods);
-        }
 
         for (const [methodName, method] of Object.entries(
           state.methods,
@@ -1032,11 +1001,10 @@
                     target.attributes,
                   )) {
                     if (
-                      attr.name !== prefix &&
-                      !attr.name.startsWith(`${prefix}.`)
-                    ) {
+                      attr.name !== prefix
+                      && !attr.name.startsWith(`${prefix}.`)
+                    )
                       continue;
-                    }
 
                     const mods = attr.name
                       .slice(1)
@@ -1126,30 +1094,23 @@
     async #mountComponent(component) {
       const state = this.#getState(component);
 
-      if (
-        !state?.ready ||
-        state.mounted ||
-        state.destroyed
-      ) {
+      if (!state?.ready || state.mounted || state.destroyed)
         return;
-      }
 
       for (const attribute of component.attributes) {
         const name = attribute.name;
         const value = attribute.value;
 
-        if (Object.hasOwn(state.props, name)) {
-          continue;
-        }
+        if (Object.hasOwn(state.props, name)) continue;
 
         if (
-          name === "style" &&
-          value.trim() === "visibility: hidden;"
-        ) {
+          name === "style"
+          && value.trim() === "visibility: hidden;"
+        )
           continue;
-        }
 
-        state.props[name] = this.#parseAttributeValue(value);
+        state.props[name] =
+          this.#parseAttributeValue(value);
       }
 
       this.#render(component);
@@ -1170,18 +1131,17 @@
     async #waitForAssets(root) {
       const waits = [];
 
-      if (document.fonts?.ready) {
+      if (document.fonts?.ready)
         waits.push(document.fonts.ready.catch(() => {}));
-      }
 
       if (root) {
         const images = [...root.querySelectorAll("img")];
 
         for (const image of images) {
           if (image.complete) {
-            if (typeof image.decode === "function") {
+            if (typeof image.decode === "function")
               waits.push(image.decode().catch(() => {}));
-            }
+
             continue;
           }
 
@@ -1200,9 +1160,7 @@
         }
       }
 
-      if (waits.length) {
-        await Promise.all(waits);
-      }
+      if (waits.length) await Promise.all(waits);
     }
 
     #loadSharedStylesheet(url) {
@@ -1222,15 +1180,19 @@
             (match, _quote, resourceURL) => {
               const value = resourceURL.trim();
               if (
-                !value ||
-                value.startsWith("#") ||
-                value.startsWith("data:") ||
-                value.match(/^(https?:)?\/\//)
+                !value
+                || value.startsWith("#")
+                || value.startsWith("data:")
+                || value.match(/^(https?:)?\/\//)
               )
                 return match;
 
               try {
-                return `url("${new URL(value, stylesheetBase).href}")`;
+                const resolved = new URL(
+                  value,
+                  stylesheetBase,
+                ).href;
+                return `url("${resolved}")`;
               } catch {
                 return match;
               }
@@ -1260,8 +1222,8 @@
 
             if (newFonts.length > 0) {
               globalStyle.textContent +=
-                (currentFonts ? "\n" : "") +
-                newFonts.join("\n");
+                (currentFonts ? "\n" : "")
+                + newFonts.join("\n");
             }
 
             cssText = cssText.replace(fontFaceRegex, "");
@@ -1307,9 +1269,6 @@
       stylesheets,
       styleText,
     ) {
-      if (state.stylesInjected) return;
-      state.stylesInjected = true;
-
       const componentName = component.tagName.toLowerCase();
       const sheetsToAdopt = [];
 
@@ -1347,9 +1306,7 @@
 
       if (this.#masterCSSText) {
         const masterSheet = await this.#getMasterSheet();
-        if (masterSheet) {
-          sheetsToAdopt.push(masterSheet);
-        }
+        if (masterSheet) sheetsToAdopt.push(masterSheet);
       }
 
       if (styleText) {
@@ -1361,13 +1318,16 @@
             let processedText = styleText;
             const extractedUrls = [];
 
-            const importRegex =
-              /@import\s+(?:url\(\s*['"]?([^'")]+)['"]?\s*\)|['"]([^'"]+)['"])\s*;/gi;
+            const importRegex = new RegExp(
+              TemplateEngine.#IMPORT_PATTERN,
+              "gi",
+            );
             processedText = processedText.replace(
               importRegex,
-              (_match, url1, url2) => {
-                const url = (url1 || url2).trim();
-                if (url) extractedUrls.push(url);
+              (match, url1, url2) => {
+                const url = (url1 || url2 || "").trim();
+                if (!url) return match;
+                extractedUrls.push(url);
                 return "";
               },
             );
@@ -1395,7 +1355,8 @@
             );
           } catch (error) {
             console.error(
-              `[TemplateEngine] Failed to load inline import "${url}":`,
+              `[TemplateEngine] Failed to load `
+                + `inline import "${url}":`,
               error,
             );
           }
@@ -1408,16 +1369,32 @@
       ];
     }
 
+    #appendSlotNode(element, slotName, node) {
+      try {
+        const clone = node.cloneNode(true);
+        if (clone.nodeType === Node.ELEMENT_NODE)
+          clone.setAttribute("slot", slotName);
+
+        element.appendChild(clone);
+      } catch (cloneError) {
+        console.warn(
+          `[TemplateEngine] Skipped uncloneable `
+            + `node for slot "${slotName}":`,
+          cloneError,
+        );
+      }
+    }
+
     create(name, options = {}) {
       name = String(name).trim().toLowerCase();
 
       const Constructor = customElements.get(name);
 
-      if (!Constructor) {
+      if (!Constructor)
         throw new TemplateEngineError(
-          `[TemplateEngine] Component <${name}> is not registered.`,
+          `[TemplateEngine] Component <${name}> `
+            + "is not registered.",
         );
-      }
 
       let element;
 
@@ -1429,11 +1406,10 @@
 
       const state = this.#getState(element);
 
-      if (state && options.props) {
+      if (state && options.props)
         state.props = {
           ...options.props,
         };
-      }
 
       if (options.slots) {
         for (const [slotName, content] of Object.entries(
@@ -1450,53 +1426,36 @@
                   document.createElement("div");
                 wrapper.innerHTML = value;
 
-                for (const node of [
-                  ...wrapper.childNodes,
-                ]) {
-                  try {
-                    const clone = node.cloneNode(true);
-                    if (
-                      clone.nodeType === Node.ELEMENT_NODE
-                    ) {
-                      clone.setAttribute("slot", slotName);
-                    }
-                    element.appendChild(clone);
-                  } catch (cloneError) {
-                    console.warn(
-                      `[TemplateEngine] Skipped uncloneable string node for slot "${slotName}":`,
-                      cloneError,
-                    );
-                  }
-                }
+                for (const node of [...wrapper.childNodes])
+                  this.#appendSlotNode(
+                    element,
+                    slotName,
+                    node,
+                  );
               } else if (value instanceof Node) {
                 if (
-                  value instanceof Document ||
-                  value instanceof ShadowRoot
+                  value instanceof Document
+                  || value instanceof ShadowRoot
                 ) {
                   console.warn(
-                    `[TemplateEngine] Ignored invalid slot content: Cannot clone Document or ShadowRoot into slot "${slotName}".`,
+                    `[TemplateEngine] Ignored invalid `
+                      + "slot content: Cannot clone "
+                      + "Document or ShadowRoot into "
+                      + `slot "${slotName}".`,
                   );
                   continue;
                 }
 
-                try {
-                  const clone = value.cloneNode(true);
-                  if (
-                    clone.nodeType === Node.ELEMENT_NODE
-                  ) {
-                    clone.setAttribute("slot", slotName);
-                  }
-                  element.appendChild(clone);
-                } catch (cloneError) {
-                  console.warn(
-                    `[TemplateEngine] Skipped uncloneable node for slot "${slotName}":`,
-                    cloneError,
-                  );
-                }
+                this.#appendSlotNode(
+                  element,
+                  slotName,
+                  value,
+                );
               }
             } catch (slotError) {
               console.warn(
-                `[TemplateEngine] Error parsing slot "${slotName}":`,
+                `[TemplateEngine] Error parsing `
+                  + `slot "${slotName}":`,
                 slotError,
               );
             }
@@ -1531,9 +1490,9 @@
           }
 
           if (
-            quote === "`" &&
-            char === "$" &&
-            next === "{"
+            quote === "`"
+            && char === "$"
+            && next === "{"
           ) {
             templateBraces.push(0);
             quote = null;
@@ -1575,26 +1534,20 @@
         }
 
         if (char === "/" && next === "/") {
-          while (
-            i < source.length &&
-            source[i] !== "\n"
-          ) {
+          while (i < source.length && source[i] !== "\n")
             i++;
-          }
+
           continue;
         }
 
         if (char === "/" && next === "*") {
           i += 2;
           while (
-            i < source.length &&
-            !(
-              source[i] === "*" &&
-              source[i + 1] === "/"
-            )
-          ) {
+            i < source.length
+            && !(source[i] === "*" && source[i + 1] === "/")
+          )
             i++;
-          }
+
           i++;
           continue;
         }
@@ -1603,12 +1556,14 @@
           const before = source
             .slice(Math.max(0, i - 16), i)
             .trimEnd();
-          const wordMatch = before.match(/([A-Za-z_$][\w$]*)$/);
+          const wordMatch = before.match(
+            /([A-Za-z_$][\w$]*)$/,
+          );
           const isRegexStart =
-            !prevChar ||
-            "(=,:[!&|?{};~^+-*%<>".includes(prevChar) ||
-            (wordMatch &&
-              TemplateEngine.#REGEX_KEYWORDS.has(
+            !prevChar
+            || "(=,:[!&|?{};~^+-*%<>".includes(prevChar)
+            || (wordMatch
+              && TemplateEngine.#REGEX_KEYWORDS.has(
                 wordMatch[1],
               ));
 
@@ -1618,11 +1573,7 @@
           }
         }
 
-        if (
-          char === "'" ||
-          char === '"' ||
-          char === "`"
-        ) {
+        if (char === "'" || char === '"' || char === "`") {
           quote = char;
           continue;
         }
@@ -1651,9 +1602,7 @@
           }
         }
 
-        if (!/\s/.test(char)) {
-          prevChar = char;
-        }
+        if (!/\s/.test(char)) prevChar = char;
       }
 
       return -1;
@@ -1723,7 +1672,8 @@
           );
         } catch (error) {
           console.error(
-            `[TemplateEngine] Failed to parse method "${name}" ("${template}"):`,
+            `[TemplateEngine] Failed to parse method `
+              + `"${name}" ("${template}"):`,
             error,
           );
         }
@@ -1748,42 +1698,37 @@
       };
     }
 
+    #hasAncestor(element, root, predicate) {
+      let parent = element?.parentElement;
+      while (parent && parent !== root) {
+        if (predicate(parent)) return true;
+        parent = parent.parentElement;
+      }
+      return false;
+    }
+
     #extractCondChains(root, skipSet) {
       const ifElements = [];
       const claimed = new Set();
-
-      const hasAncestorIn = (element, set) => {
-        let parent = element?.parentElement;
-        while (parent && parent !== root) {
-          if (set.has(parent)) return true;
-          parent = parent.parentElement;
-        }
-        return false;
-      };
-
-      const hasLoopAncestor = (element) => {
-        let parent = element?.parentElement;
-        while (parent && parent !== root) {
-          if (parent.hasAttribute("data-for")) return true;
-          parent = parent.parentElement;
-        }
-        return false;
-      };
 
       this.#walk(
         root,
         NodeFilter.SHOW_ELEMENT,
         (element) => {
           if (
-            element === root ||
-            element.hasAttribute("data-for") ||
-            skipSet.has(element) ||
-            hasLoopAncestor(element) ||
-            hasAncestorIn(element, skipSet) ||
-            hasAncestorIn(element, claimed)
-          ) {
+            element === root
+            || element.hasAttribute("data-for")
+            || skipSet.has(element)
+            || this.#hasAncestor(
+              element,
+              root,
+              (p) =>
+                p.hasAttribute("data-for")
+                || skipSet.has(p)
+                || claimed.has(p),
+            )
+          )
             return;
-          }
 
           if (element.hasAttribute("data-if")) {
             ifElements.push(element);
@@ -1870,8 +1815,8 @@
       for (let i = 0; i < chain.branches.length; i++) {
         const branch = chain.branches[i];
         if (
-          branch.type === "else" ||
-          this.#eval(branch.expression, context)
+          branch.type === "else"
+          || this.#eval(branch.expression, context)
         ) {
           nextIndex = i;
           break;
@@ -1879,9 +1824,13 @@
       }
 
       if (nextIndex === chain.activeIndex) {
-        if (chain.activeNode) {
-          this.#renderNode(chain.activeNode, context, state);
-        }
+        if (chain.activeNode)
+          this.#renderNode(
+            chain.activeNode,
+            context,
+            state,
+          );
+
         return;
       }
 
@@ -1890,9 +1839,7 @@
         chain.activeNode = null;
       }
 
-      if (state) {
-        state.refsCache = null;
-      }
+      if (state) state.refsCache = null;
 
       chain.activeIndex = nextIndex;
 
@@ -1916,29 +1863,20 @@
 
       const loopRoots = new Set();
 
-      const isInsideLoop = (element) => {
-        let parent = element?.parentElement;
-
-        while (parent && parent !== root) {
-          if (loopRoots.has(parent)) {
-            return true;
-          }
-          parent = parent.parentElement;
-        }
-
-        return false;
-      };
+      const isInsideLoop = (element) =>
+        this.#hasAncestor(element, root, (p) =>
+          loopRoots.has(p),
+        );
 
       this.#walk(
         root,
         NodeFilter.SHOW_ELEMENT,
         (element) => {
           if (
-            !element.hasAttribute("data-for") ||
-            isInsideLoop(element)
-          ) {
+            !element.hasAttribute("data-for")
+            || isInsideLoop(element)
+          )
             return;
-          }
 
           bindings.loops.push(
             this.#createLoopDescriptor(element),
@@ -1953,29 +1891,26 @@
         NodeFilter.SHOW_ELEMENT,
         (element) => {
           if (
-            loopRoots.has(element) ||
-            isInsideLoop(element)
-          ) {
+            loopRoots.has(element)
+            || isInsideLoop(element)
+          )
             return;
-          }
 
-          if (element.hasAttribute("data-spot")) {
-            bindings.spots.push({
-              element,
-              expression:
-                element.getAttribute("data-spot")?.trim() ||
-                "",
-            });
-          }
-
-          if (element.hasAttribute("data-text")) {
+          if (element.hasAttribute("data-spot"))
             bindings.texts.push({
               element,
               expression:
-                element.getAttribute("data-text")?.trim() ||
-                "",
+                element.getAttribute("data-spot")?.trim()
+                || "",
             });
-          }
+
+          if (element.hasAttribute("data-text"))
+            bindings.texts.push({
+              element,
+              expression:
+                element.getAttribute("data-text")?.trim()
+                || "",
+            });
 
           for (const attribute of element.attributes) {
             if (attribute.name === ":class") {
@@ -2008,23 +1943,21 @@
             }
           }
 
-          if (element.hasAttribute("data-show")) {
+          if (element.hasAttribute("data-show"))
             bindings.shows.push({
               element,
               expression:
-                element.getAttribute("data-show")?.trim() ||
-                "",
+                element.getAttribute("data-show")?.trim()
+                || "",
             });
-          }
 
           const modelAttr = this.#findModelAttr(element);
-          if (modelAttr) {
+          if (modelAttr)
             bindings.models.push({
               element,
               expression: modelAttr.value.trim(),
               mods: modelAttr.name.split(".").slice(1),
             });
-          }
         },
       );
     }
@@ -2043,15 +1976,6 @@
 
       const bindings = state.bindings;
 
-      for (const binding of bindings.spots) {
-        const value = this.#eval(
-          binding.expression,
-          context,
-        );
-        binding.element.textContent =
-          value == null ? "" : String(value);
-      }
-
       for (const binding of bindings.texts) {
         const value = this.#eval(
           binding.expression,
@@ -2068,10 +1992,10 @@
         );
 
         if (binding.attr === "class") {
-          const dynamicClass = this.#formatClassValue(value);
-          binding.element.setAttribute(
-            "class",
-            `${binding.baseClass} ${dynamicClass}`.trim(),
+          this.#applyClass(
+            binding.element,
+            value,
+            binding.baseClass,
           );
           continue;
         }
@@ -2092,13 +2016,11 @@
           : "none";
       }
 
-      for (const chain of bindings.conds) {
+      for (const chain of bindings.conds)
         this.#renderCondChain(chain, context, state);
-      }
 
-      for (const loop of bindings.loops) {
+      for (const loop of bindings.loops)
         this.#renderLoop(loop, context, state);
-      }
 
       for (const binding of bindings.models) {
         const value = this.#eval(
@@ -2111,6 +2033,18 @@
           binding.mods,
         );
       }
+    }
+
+    #buildLoopContext(parsed, item, index) {
+      const loopContext = {
+        [parsed.itemName]: item,
+        index,
+      };
+
+      if (parsed.indexName)
+        loopContext[parsed.indexName] = index;
+
+      return loopContext;
     }
 
     #renderLoop(loop, parentContext, state = null) {
@@ -2131,9 +2065,7 @@
         parentContext,
       );
 
-      if (state) {
-        state.refsCache = null;
-      }
+      if (state) state.refsCache = null;
 
       if (loop.keyExpression) {
         this.#reconcileKeyedLoop(
@@ -2159,9 +2091,8 @@
           }
         }
 
-        for (const element of elementsToRemove) {
+        for (const element of elementsToRemove)
           element.remove();
-        }
       }
 
       loop.element.style.display = "none";
@@ -2174,21 +2105,17 @@
         const clone = loop.template.cloneNode(true);
 
         clone.removeAttribute("data-for");
-        clone.removeAttribute("data-template-engine-loop");
         clone.setAttribute(
           "data-template-engine-loop-item",
           loop.id,
         );
         clone.style.display = "";
 
-        const loopContext = {
-          [parsed.itemName]: item,
+        const loopContext = this.#buildLoopContext(
+          parsed,
+          item,
           index,
-        };
-
-        if (parsed.indexName) {
-          loopContext[parsed.indexName] = index;
-        }
+        );
 
         clone.__templateEngineLoopContext = loopContext;
 
@@ -2220,9 +2147,9 @@
       loop.element.style.display = "none";
 
       if (!Array.isArray(collection)) {
-        for (const node of loop.nodesByKey.values()) {
+        for (const node of loop.nodesByKey.values())
           node.remove();
-        }
+
         loop.nodesByKey.clear();
         return;
       }
@@ -2235,14 +2162,11 @@
       const orderedNodes = [];
 
       collection.forEach((item, index) => {
-        const loopContext = {
-          [parsed.itemName]: item,
+        const loopContext = this.#buildLoopContext(
+          parsed,
+          item,
           index,
-        };
-
-        if (parsed.indexName) {
-          loopContext[parsed.indexName] = index;
-        }
+        );
 
         const itemContext = {
           ...parentContext,
@@ -2258,23 +2182,20 @@
             ? `__idx_${index}`
             : String(rawKey);
 
-        if (nextNodesByKey.has(key)) {
+        if (nextNodesByKey.has(key))
           key = `${key}__dup_${index}`;
-        }
 
         let itemNode = loop.nodesByKey.get(key);
 
         if (itemNode) {
           loop.nodesByKey.delete(key);
-          itemNode.__templateEngineLoopContext = loopContext;
+          itemNode.__templateEngineLoopContext =
+            loopContext;
           this.#renderNode(itemNode, itemContext, state);
         } else {
           itemNode = loop.template.cloneNode(true);
           itemNode.removeAttribute("data-for");
           itemNode.removeAttribute("data-key");
-          itemNode.removeAttribute(
-            "data-template-engine-loop",
-          );
           itemNode.setAttribute(
             "data-template-engine-loop-item",
             loop.id,
@@ -2284,7 +2205,8 @@
             key,
           );
           itemNode.style.display = "";
-          itemNode.__templateEngineLoopContext = loopContext;
+          itemNode.__templateEngineLoopContext =
+            loopContext;
 
           this.#renderNode(itemNode, itemContext, state);
         }
@@ -2293,9 +2215,8 @@
         orderedNodes.push(itemNode);
       });
 
-      for (const stale of loop.nodesByKey.values()) {
+      for (const stale of loop.nodesByKey.values())
         stale.remove();
-      }
 
       let anchor = loop.element;
 
@@ -2310,20 +2231,18 @@
       }
 
       if (
-        activeEl?.isConnected &&
-        root?.activeElement !== activeEl &&
-        typeof activeEl.focus === "function"
-      ) {
+        activeEl?.isConnected
+        && root?.activeElement !== activeEl
+        && typeof activeEl.focus === "function"
+      )
         activeEl.focus({ preventScroll: true });
-      }
 
       loop.nodesByKey = nextNodesByKey;
     }
 
     #renderNode(node, context, state = null) {
-      if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      if (!node || node.nodeType !== Node.ELEMENT_NODE)
         return;
-      }
 
       let nestedConds = node.__templateEngineNestedConds;
 
@@ -2346,17 +2265,13 @@
           NodeFilter.SHOW_ELEMENT,
           (element) => {
             if (
-              element === node ||
-              !element.hasAttribute("data-for")
-            ) {
+              element === node
+              || !element.hasAttribute("data-for")
+              || this.#hasAncestor(element, node, (p) =>
+                nestedRoots.has(p),
+              )
+            )
               return;
-            }
-
-            let parent = element.parentElement;
-            while (parent && parent !== node) {
-              if (nestedRoots.has(parent)) return;
-              parent = parent.parentElement;
-            }
 
             nestedRoots.add(element);
             nestedLoops.push(
@@ -2368,16 +2283,16 @@
         node.__templateEngineNestedLoops = nestedLoops;
       }
 
-      for (const chain of nestedConds) {
+      for (const chain of nestedConds)
         this.#renderCondChain(chain, context, state);
-      }
 
-      for (const loop of nestedLoops) {
+      for (const loop of nestedLoops)
         this.#renderLoop(loop, context, state);
-      }
 
       const activeCondNodes = new Set(
-        nestedConds.map((c) => c.activeNode).filter(Boolean),
+        nestedConds
+          .map((c) => c.activeNode)
+          .filter(Boolean),
       );
 
       const isNestedSubtreeNode = (element) => {
@@ -2386,14 +2301,14 @@
 
         while (current && current !== node) {
           if (
-            activeCondNodes.has(current) ||
-            current.hasAttribute("data-for") ||
-            current.hasAttribute(
+            activeCondNodes.has(current)
+            || current.hasAttribute("data-for")
+            || current.hasAttribute(
               "data-template-engine-loop-item",
             )
-          ) {
+          )
             return true;
-          }
+
           current = current.parentElement;
         }
 
@@ -2404,34 +2319,26 @@
         node,
         NodeFilter.SHOW_ELEMENT,
         (element) => {
-          if (isNestedSubtreeNode(element)) {
-            return;
-          }
+          if (isNestedSubtreeNode(element)) return;
 
-          if (element.hasAttribute("data-spot")) {
-            const expression =
-              element.getAttribute("data-spot")?.trim() ||
-              "";
-            const value = this.#eval(expression, context);
-            element.textContent =
-              value == null ? "" : String(value);
-          }
-
-          if (element.hasAttribute("data-text")) {
-            const expression =
-              element.getAttribute("data-text")?.trim() ||
-              "";
-            const value = this.#eval(expression, context);
-            element.textContent =
-              value == null ? "" : String(value);
+          for (const attrName of [
+            "data-spot",
+            "data-text",
+          ]) {
+            if (element.hasAttribute(attrName)) {
+              const expression =
+                element.getAttribute(attrName)?.trim()
+                || "";
+              const value = this.#eval(expression, context);
+              element.textContent =
+                value == null ? "" : String(value);
+            }
           }
 
           for (const attribute of Array.from(
             element.attributes,
           )) {
-            if (!attribute.name.startsWith(":")) {
-              continue;
-            }
+            if (!attribute.name.startsWith(":")) continue;
 
             const property = attribute.name.slice(1);
             const value = this.#eval(
@@ -2455,12 +2362,7 @@
                 element.getAttribute(
                   "data-template-engine-base-class",
                 ) || "";
-              const dynamicClass =
-                this.#formatClassValue(value);
-              element.setAttribute(
-                "class",
-                `${baseClass} ${dynamicClass}`.trim(),
-              );
+              this.#applyClass(element, value, baseClass);
               continue;
             }
 
@@ -2496,14 +2398,12 @@
     #findModelAttr(element) {
       if (!element?.attributes) return null;
 
-      for (const attr of element.attributes) {
+      for (const attr of element.attributes)
         if (
-          attr.name === "data-model" ||
-          attr.name.startsWith("data-model.")
-        ) {
+          attr.name === "data-model"
+          || attr.name.startsWith("data-model.")
+        )
           return attr;
-        }
-      }
 
       return null;
     }
@@ -2531,19 +2431,18 @@
 
       if (isFocused) {
         if (
-          mods.includes("trim") &&
-          element.value.trim() === next
-        ) {
+          mods.includes("trim")
+          && element.value.trim() === next
+        )
           return;
-        }
+
         if (
-          mods.includes("number") &&
-          element.value !== "" &&
-          next !== "" &&
-          Number(element.value) === Number(next)
-        ) {
+          mods.includes("number")
+          && element.value !== ""
+          && next !== ""
+          && Number(element.value) === Number(next)
+        )
           return;
-        }
       }
 
       element.value = next;
@@ -2563,14 +2462,13 @@
       const tag = target.tagName.toLowerCase();
       const type = (target.type || "").toLowerCase();
       const usesChange =
-        tag === "select" ||
-        type === "checkbox" ||
-        type === "radio" ||
-        mods.includes("lazy");
+        tag === "select"
+        || type === "checkbox"
+        || type === "radio"
+        || mods.includes("lazy");
 
-      if (event.type !== (usesChange ? "change" : "input")) {
+      if (event.type !== (usesChange ? "change" : "input"))
         return;
-      }
 
       let value;
 
@@ -2581,14 +2479,11 @@
         value = target.value;
       } else {
         value = target.value;
-        if (mods.includes("trim")) {
-          value = value.trim();
-        }
+        if (mods.includes("trim")) value = value.trim();
+
         if (mods.includes("number") && value !== "") {
           const parsed = Number(value);
-          if (!Number.isNaN(parsed)) {
-            value = parsed;
-          }
+          if (!Number.isNaN(parsed)) value = parsed;
         }
       }
 
@@ -2597,34 +2492,30 @@
 
     #runEventModifiers(event, target, attrName, modifiers) {
       for (const mod of modifiers) {
-        if (mod === "self" && event.target !== target) {
+        if (mod === "self" && event.target !== target)
           return false;
-        }
 
         const expectedKey =
           TemplateEngine.#KEY_MODIFIERS[mod];
-        if (expectedKey && event.key !== expectedKey) {
+        if (expectedKey && event.key !== expectedKey)
           return false;
-        }
       }
 
       if (modifiers.includes("once")) {
-        if (!target.__templateEngineOnceFired) {
+        if (!target.__templateEngineOnceFired)
           target.__templateEngineOnceFired = new Set();
-        }
-        if (target.__templateEngineOnceFired.has(attrName)) {
+
+        if (target.__templateEngineOnceFired.has(attrName))
           return false;
-        }
+
         target.__templateEngineOnceFired.add(attrName);
       }
 
-      if (modifiers.includes("prevent")) {
+      if (modifiers.includes("prevent"))
         event.preventDefault();
-      }
 
-      if (modifiers.includes("stop")) {
+      if (modifiers.includes("stop"))
         event.stopPropagation();
-      }
 
       return true;
     }
@@ -2661,9 +2552,9 @@
 
     #applyStyle(element, value) {
       if (
-        value &&
-        typeof value === "object" &&
-        !Array.isArray(value)
+        value
+        && typeof value === "object"
+        && !Array.isArray(value)
       ) {
         const prevKeys =
           element.__templateEngineStyleKeys || new Set();
@@ -2674,9 +2565,9 @@
         )) {
           const prop = this.#toCssProperty(rawKey);
           if (
-            rawVal == null ||
-            rawVal === false ||
-            rawVal === ""
+            rawVal == null
+            || rawVal === false
+            || rawVal === ""
           ) {
             element.style.removeProperty(prop);
           } else {
@@ -2685,11 +2576,9 @@
           }
         }
 
-        for (const oldProp of prevKeys) {
-          if (!nextKeys.has(oldProp)) {
+        for (const oldProp of prevKeys)
+          if (!nextKeys.has(oldProp))
             element.style.removeProperty(oldProp);
-          }
-        }
 
         element.__templateEngineStyleKeys = nextKeys;
         return;
@@ -2697,11 +2586,17 @@
 
       element.__templateEngineStyleKeys = null;
 
-      if (value === false || value == null || value === "") {
+      if (value === false || value == null || value === "")
         element.removeAttribute("style");
-      } else {
-        element.setAttribute("style", String(value));
-      }
+      else element.setAttribute("style", String(value));
+    }
+
+    #applyClass(element, value, baseClass) {
+      const dynamicClass = this.#formatClassValue(value);
+      element.setAttribute(
+        "class",
+        `${baseClass} ${dynamicClass}`.trim(),
+      );
     }
 
     #applyAttribute(element, attribute, value) {
@@ -2716,27 +2611,16 @@
         const root = element.getRootNode?.();
 
         if (
-          attribute === "value" &&
-          root?.activeElement === element
-        ) {
+          attribute === "value"
+          && root?.activeElement === element
+        )
           return;
-        }
 
         try {
           element[attribute] = value;
         } catch {
           // Ignore unsupported DOM properties.
         }
-
-        if (value === false || value == null) {
-          element.removeAttribute(attribute);
-        } else if (value === true) {
-          element.setAttribute(attribute, "");
-        } else {
-          element.setAttribute(attribute, String(value));
-        }
-
-        return;
       }
 
       if (value === false || value == null) {
@@ -2757,19 +2641,18 @@
       let current = target;
 
       while (current && current !== state.shadow) {
-        if (current.__templateEngineLoopContext) {
+        if (current.__templateEngineLoopContext)
           loopContexts.push(
             current.__templateEngineLoopContext,
           );
-        }
+
         current = current.parentElement;
       }
 
       const loopContext = {};
 
-      for (let i = loopContexts.length - 1; i >= 0; i--) {
+      for (let i = loopContexts.length - 1; i >= 0; i--)
         Object.assign(loopContext, loopContexts[i]);
-      }
 
       const context = {
         ...state.props,
@@ -2795,12 +2678,11 @@
                 argument = argument.trim();
 
                 if (
-                  argument === "event" ||
-                  argument === "e" ||
-                  argument === "$event"
-                ) {
+                  argument === "event"
+                  || argument === "e"
+                  || argument === "$event"
+                )
                   return event;
-                }
 
                 return this.#eval(argument, context);
               },
@@ -2814,9 +2696,8 @@
           return;
         }
 
-        if (typeof component[methodName] === "function") {
+        if (typeof component[methodName] === "function")
           component[methodName].apply(state.proxy, args);
-        }
 
         return;
       }
@@ -2828,9 +2709,8 @@
         return;
       }
 
-      if (typeof component[expression] === "function") {
+      if (typeof component[expression] === "function")
         component[expression].call(state.proxy, event);
-      }
     }
 
     #splitArguments(text) {
@@ -2843,9 +2723,9 @@
         const char = text[i];
 
         if (
-          quote &&
-          char === quote &&
-          text[i - 1] !== "\\"
+          quote
+          && char === quote
+          && text[i - 1] !== "\\"
         ) {
           quote = null;
           current += char;
@@ -2853,8 +2733,8 @@
         }
 
         if (
-          !quote &&
-          (char === '"' || char === "'" || char === "`")
+          !quote
+          && (char === '"' || char === "'" || char === "`")
         ) {
           quote = char;
           current += char;
@@ -2862,21 +2742,11 @@
         }
 
         if (!quote) {
-          if (
-            char === "(" ||
-            char === "[" ||
-            char === "{"
-          ) {
+          if (char === "(" || char === "[" || char === "{")
             depth++;
-          }
 
-          if (
-            char === ")" ||
-            char === "]" ||
-            char === "}"
-          ) {
+          if (char === ")" || char === "]" || char === "}")
             depth--;
-          }
 
           if (char === "," && depth === 0) {
             result.push(current);
@@ -2888,9 +2758,7 @@
         current += char;
       }
 
-      if (current.trim()) {
-        result.push(current);
-      }
+      if (current.trim()) result.push(current);
 
       return result;
     }
@@ -2908,17 +2776,17 @@
         }
 
         if (
-          ch === "?" &&
-          source[i + 1] === "." &&
-          !/\d/.test(source[i + 2] || "")
+          ch === "?"
+          && source[i + 1] === "."
+          && !/\d/.test(source[i + 2] || "")
         ) {
           tokens.push({ type: "op", value: "?." });
           i += 2;
           continue;
         }
 
-        const multi = TemplateEngine.#MULTI_OPS.find(
-          (op) => source.startsWith(op, i),
+        const multi = TemplateEngine.#MULTI_OPS.find((op) =>
+          source.startsWith(op, i),
         );
         if (multi) {
           tokens.push({ type: "op", value: multi });
@@ -2949,18 +2817,18 @@
             }
           }
 
-          if (!closed) {
+          if (!closed)
             throw new TemplateEngineExpressionError(
               `Unterminated string in "${source}"`,
             );
-          }
+
           tokens.push({ type: "str", value });
           continue;
         }
 
         if (
-          /\d/.test(ch) ||
-          (ch === "." && /\d/.test(source[i + 1] || ""))
+          /\d/.test(ch)
+          || (ch === "." && /\d/.test(source[i + 1] || ""))
         ) {
           const rest = source.slice(i);
           const m = rest.match(
@@ -2979,8 +2847,8 @@
         if (/[A-Za-z_$]/.test(ch)) {
           let end = i + 1;
           while (
-            end < source.length &&
-            /[\w$]/.test(source[end])
+            end < source.length
+            && /[\w$]/.test(source[end])
           ) {
             end++;
           }
@@ -3029,14 +2897,14 @@
       const expect = (type, value) => {
         const tok = tokens[pos];
         if (
-          !tok ||
-          tok.type !== type ||
-          (value !== undefined && tok.value !== value)
-        ) {
+          !tok
+          || tok.type !== type
+          || (value !== undefined && tok.value !== value)
+        )
           throw new TemplateEngineExpressionError(
             `Invalid expression syntax: "${source}"`,
           );
-        }
+
         pos++;
         return tok;
       };
@@ -3044,8 +2912,10 @@
       const parseArgs = () => {
         const args = [];
         while (
-          peek() &&
-          !(peek().type === "punc" && peek().value === ")")
+          peek()
+          && !(
+            peek().type === "punc" && peek().value === ")"
+          )
         ) {
           args.push(parseCond());
           if (!match("punc", ",")) break;
@@ -3056,11 +2926,10 @@
 
       const parsePrimary = () => {
         const tok = peek();
-        if (!tok) {
+        if (!tok)
           throw new TemplateEngineExpressionError(
             `Unexpected end of "${source}"`,
           );
-        }
 
         if (tok.type === "num" || tok.type === "str") {
           pos++;
@@ -3069,18 +2938,18 @@
 
         if (tok.type === "id") {
           pos++;
-          if (tok.value === "true") {
+          if (tok.value === "true")
             return { type: "lit", value: true };
-          }
-          if (tok.value === "false") {
+
+          if (tok.value === "false")
             return { type: "lit", value: false };
-          }
-          if (tok.value === "null") {
+
+          if (tok.value === "null")
             return { type: "lit", value: null };
-          }
-          if (tok.value === "undefined") {
+
+          if (tok.value === "undefined")
             return { type: "lit", value: undefined };
-          }
+
           return { type: "id", name: tok.value };
         }
 
@@ -3093,8 +2962,10 @@
         if (match("punc", "[")) {
           const items = [];
           while (
-            peek() &&
-            !(peek().type === "punc" && peek().value === "]")
+            peek()
+            && !(
+              peek().type === "punc" && peek().value === "]"
+            )
           ) {
             items.push(parseCond());
             if (!match("punc", ",")) break;
@@ -3106,18 +2977,20 @@
         if (match("punc", "{")) {
           const entries = [];
           while (
-            peek() &&
-            !(peek().type === "punc" && peek().value === "}")
+            peek()
+            && !(
+              peek().type === "punc" && peek().value === "}"
+            )
           ) {
             const keyTok = peek();
             if (
-              keyTok?.type !== "id" &&
-              keyTok?.type !== "str"
-            ) {
+              keyTok?.type !== "id"
+              && keyTok?.type !== "str"
+            )
               throw new TemplateEngineExpressionError(
                 `Invalid object key in "${source}"`,
               );
-            }
+
             pos++;
             const value = match("punc", ":")
               ? parseCond()
@@ -3203,9 +3076,11 @@
       const parseUnary = () => {
         const tok = peek();
         if (
-          tok &&
-          ((tok.type === "op" && "!-+".includes(tok.value)) ||
-            (tok.type === "id" && tok.value === "typeof"))
+          tok
+          && ((tok.type === "op"
+            && "!-+".includes(tok.value))
+            || (tok.type === "id"
+              && tok.value === "typeof"))
         ) {
           pos++;
           return {
@@ -3220,17 +3095,23 @@
       const parseBin = (next, ops) => {
         let left = next();
         while (
-          peek()?.type === "op" &&
-          ops.includes(peek().value)
+          peek()?.type === "op"
+          && ops.includes(peek().value)
         ) {
           const op = peek().value;
           pos++;
-          left = { type: "binary", op, left, right: next() };
+          left = {
+            type: "binary",
+            op,
+            left,
+            right: next(),
+          };
         }
         return left;
       };
 
-      const parseMul = () => parseBin(parseUnary, ["*", "/", "%"]);
+      const parseMul = () =>
+        parseBin(parseUnary, ["*", "/", "%"]);
       const parseAdd = () => parseBin(parseMul, ["+", "-"]);
       const parseRel = () =>
         parseBin(parseAdd, ["<", "<=", ">", ">="]);
@@ -3246,32 +3127,36 @@
         const consequent = parseCond();
         expect("punc", ":");
         const alternate = parseCond();
-        return { type: "cond", test, consequent, alternate };
+        return {
+          type: "cond",
+          test,
+          consequent,
+          alternate,
+        };
       };
 
       const ast = parseCond();
-      if (pos < tokens.length) {
+      if (pos < tokens.length)
         throw new TemplateEngineExpressionError(
           `Unexpected token "${tokens[pos].value}"`,
         );
-      }
 
       return ast;
     }
 
     #readProp(obj, prop, optional) {
       if (optional && obj == null) return undefined;
-      if (obj == null) {
+      if (obj == null)
         throw new TypeError(
           "Cannot read property of nullish value",
         );
-      }
+
       const key = String(prop);
-      if (TemplateEngine.#BLOCKED_PROPS.has(key)) {
+      if (TemplateEngine.#BLOCKED_PROPS.has(key))
         throw new TemplateEngineExpressionError(
           `Blocked property "${key}"`,
         );
-      }
+
       return obj[key];
     }
 
@@ -3317,17 +3202,17 @@
         case "lit":
           return node.value;
         case "id":
-          if (Object.hasOwn(context, node.name)) {
+          if (Object.hasOwn(context, node.name))
             return context[node.name];
-          }
+
           if (
             Object.hasOwn(
               TemplateEngine.#SAFE_GLOBALS,
               node.name,
             )
-          ) {
+          )
             return TemplateEngine.#SAFE_GLOBALS[node.name];
-          }
+
           return undefined;
         case "array":
           return node.items.map((item) =>
@@ -3336,11 +3221,13 @@
         case "object": {
           const obj = {};
           for (const entry of node.entries) {
-            if (TemplateEngine.#BLOCKED_PROPS.has(entry.key)) {
+            if (
+              TemplateEngine.#BLOCKED_PROPS.has(entry.key)
+            )
               throw new TemplateEngineExpressionError(
                 `Blocked property "${entry.key}"`,
               );
-            }
+
             obj[entry.key] = this.#evaluateAst(
               entry.value,
               context,
@@ -3356,23 +3243,29 @@
           return +val;
         }
         case "binary": {
-          const left = this.#evaluateAst(node.left, context);
-          if (node.op === "&&") {
+          const left = this.#evaluateAst(
+            node.left,
+            context,
+          );
+          if (node.op === "&&")
             return left
               ? this.#evaluateAst(node.right, context)
               : left;
-          }
-          if (node.op === "||") {
+
+          if (node.op === "||")
             return left
               ? left
               : this.#evaluateAst(node.right, context);
-          }
-          if (node.op === "??") {
+
+          if (node.op === "??")
             return left != null
               ? left
               : this.#evaluateAst(node.right, context);
-          }
-          const right = this.#evaluateAst(node.right, context);
+
+          const right = this.#evaluateAst(
+            node.right,
+            context,
+          );
           return this.#applyBinaryOp(node.op, left, right);
         }
         case "cond":
@@ -3380,7 +3273,10 @@
             ? this.#evaluateAst(node.consequent, context)
             : this.#evaluateAst(node.alternate, context);
         case "member": {
-          const obj = this.#evaluateAst(node.object, context);
+          const obj = this.#evaluateAst(
+            node.object,
+            context,
+          );
           const prop = node.computed
             ? this.#evaluateAst(node.prop, context)
             : node.prop;
@@ -3409,18 +3305,16 @@
           }
 
           if (node.optional && fn == null) return undefined;
-          if (typeof fn !== "function") {
+          if (typeof fn !== "function")
             throw new TypeError("Target is not a function");
-          }
-          if (
-            fn === Function ||
-            // biome-ignore lint/security/noGlobalEval: block
-            fn === globalThis.eval
-          ) {
+
+          // biome-ignore lint/security/noGlobalEval: block
+          const blockedEval = fn === globalThis.eval;
+          if (fn === Function || blockedEval)
             throw new TemplateEngineExpressionError(
               "Blocked dynamic function call",
             );
-          }
+
           const args = node.args.map((a) =>
             this.#evaluateAst(a, context),
           );
@@ -3435,16 +3329,13 @@
 
     #eval(expression, context) {
       try {
-        if (!expression) {
-          return undefined;
-        }
+        if (!expression) return undefined;
 
         let ast = this.#exprCache.get(expression);
 
         if (!ast) {
-          if (this.#exprCache.size > 500) {
+          if (this.#exprCache.size > 500)
             this.#exprCache.clear();
-          }
 
           ast = this.#parseExpression(expression);
           this.#exprCache.set(expression, ast);
@@ -3456,8 +3347,8 @@
           error instanceof TemplateEngineExpressionError
             ? error
             : new TemplateEngineExpressionError(
-                `Failed to evaluate "${expression}": ` +
-                  error.message,
+                `Failed to evaluate "${expression}": `
+                  + error.message,
                 { cause: error },
               );
         console.warn(warning);
@@ -3470,23 +3361,21 @@
         /^\(\s*(\w+)\s*,\s*(\w+)\s*\)\s+in\s+(.+)$/,
       );
 
-      if (match) {
+      if (match)
         return {
           itemName: match[1],
           indexName: match[2],
           collection: match[3].trim(),
         };
-      }
 
       match = expression.match(/^(\w+)\s+in\s+(.+)$/);
 
-      if (match) {
+      if (match)
         return {
           itemName: match[1],
           indexName: null,
           collection: match[2].trim(),
         };
-      }
 
       throw new TemplateEngineTemplateError(
         `Invalid data-for expression: ${expression}`,
