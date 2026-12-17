@@ -124,13 +124,17 @@ li button {
         data-ref="input"
         type="text"
         placeholder="Add a task..."
-        @keydown="handleKeydown(event)"
+        data-model.trim="draft"
+        @keydown.enter="add"
       >
       <button type="button" @click="add">Add</button>
     </div>
 
-    <ul>
-      <li data-for="(item, index) in items">
+    <ul data-if="items && items.length > 0">
+      <li
+        data-for="(item, index) in items"
+        data-key="item.id ?? item.text"
+      >
         <input
           type="checkbox"
           :checked="item.done"
@@ -139,7 +143,7 @@ li button {
 
         <span
           class="text"
-          :class="item.done ? 'done' : ''"
+          :class="{ done: item.done }"
           data-spot="item.text"></span>
 
         <button type="button" @click="remove(index)">
@@ -150,7 +154,7 @@ li button {
 
     <div
       class="empty"
-      data-if="!items || items.length === 0"
+      data-else
     >
       No tasks yet.
     </div>
@@ -161,8 +165,12 @@ li button {
       if (!Array.isArray(this._props.items)) {
         this.setProps({
           items: [
-            { text: 'Buy milk', done: false },
-            { text: 'Review component API', done: true }
+            { id: 1, text: 'Buy milk', done: false },
+            {
+              id: 2,
+              text: 'Review component API',
+              done: true
+            }
           ]
         });
       }
@@ -170,7 +178,9 @@ li button {
 
     function add() {
       const input = this.refs.input;
-      const text = input.value.trim();
+      const text = String(
+        this._props.draft || input?.value || ''
+      ).trim();
 
       if (!text) return;
 
@@ -178,21 +188,17 @@ li button {
         ? [...this._props.items]
         : [];
 
+      this._nextId = (this._nextId || items.length) + 1;
+
       items.push({
+        id: this._nextId,
         text,
         done: false
       });
 
-      this.setProps({ items });
+      this.setProps({ items, draft: '' });
 
-      input.value = '';
-      input.focus();
-    }
-
-    function handleKeydown(event) {
-      if (event.key === 'Enter') {
-        this.add();
-      }
+      input?.focus();
     }
 
     function toggle(index) {

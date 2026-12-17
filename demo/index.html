@@ -25,6 +25,12 @@
     src="playground.js"
     type="module"
   ></script>
+
+  <style>
+    :not(:defined) {
+      display: none;
+    }
+  </style>
 </head>
 
 <body>
@@ -296,13 +302,17 @@
                     data-ref="input"
                     type="text"
                     placeholder="Add a task..."
-                    @keydown="handleKeydown(event)"
+                    data-model.trim="draft"
+                    @keydown.enter="add"
                   >
                   <button type="button" @click="add">Add</button>
                 </div>
 
-                <ul>
-                  <li data-for="(item, index) in items">
+                <ul data-if="items && items.length > 0">
+                  <li
+                    data-for="(item, index) in items"
+                    data-key="item.id ?? item.text"
+                  >
                     <input
                       type="checkbox"
                       :checked="item.done"
@@ -311,7 +321,7 @@
 
                     <span
                       class="text"
-                      :class="item.done ? 'done' : ''"
+                      :class="{ done: item.done }"
                       data-spot="item.text"></span>
 
                     <button type="button" @click="remove(index)">
@@ -322,7 +332,7 @@
 
                 <div
                   class="empty"
-                  data-if="!items || items.length === 0"
+                  data-else
                 >
                   No tasks yet.
                 </div>
@@ -531,12 +541,19 @@
     data-spot | data-spot="name" | Evaluates the expression and writes the result as text content.
     data-text | data-text="name + ' - ' + role" | Evaluates an expression and writes the result as text content.
     :attr | :class="type" | Dynamically binds an HTML attribute or supported DOM property.
-    :class | :class="active ? 'positive' : 'negative'" | Dynamically evaluates class expressions while preserving base classes.
+    :class | :class="{ active: item.active }" | Accepts string, array, or { class: cond } object syntax while preserving base classes.
+    :style | :style="{ color, backgroundColor: bg }" | Accepts string or object syntax (camelCase, --custom-prop, auto-clears removed keys).
     @event | @click="increment" | Calls a component method when the event occurs.
+    @event.modifier | @keydown.enter="add" | Supports .prevent, .stop, .self, .once, and key filters (.enter, .escape, .tab, .space, .up, .down, .left, .right).
     @event="method(args)" | @click="remove(index)" | Calls a component method with evaluated arguments.
-    data-if | data-if="items.length > 0" | Conditionally displays an element based on an expression.
+    data-if / data-else-if / data-else | data-if="items.length > 0" | Structurally mounts or unmounts conditional branches in place.
+    data-show | data-show="open" | Toggles element visibility via CSS display without unmounting.
     data-for | data-for="item in items" | Renders an element for every item in an array.
     data-for with index | data-for="(item, index) in items" | Renders an array exposing both item and index.
+    data-key | data-key="item.id" | Reconciles data-for nodes in place by key, preserving state and focus.
+    data-model | data-model.trim="draft" | Two-way binds form controls (text, textarea, select, checkbox, radio) with .trim, .number, and .lazy modifiers.
+    data-module | data-module="./widget.mjs" | Loads native ES module component methods (CSP-safe without unsafe-eval).
+    data-props | data-props="count, label" | Declares observed host attributes that trigger reactive setProps() updates on setAttribute/removeAttribute.
     data-ref | data-ref="input" | Creates a named DOM reference accessible through el.refs.
     &lt;slot&gt; | &lt;slot name="actions"&gt; | Projects content supplied to the component's named slot.
     &lt;script data-script&gt; | — | Defines component methods and lifecycle hooks.
