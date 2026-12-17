@@ -147,6 +147,10 @@ method definitions via:
 - `data-ref="name"`: Exposes cached element lookup via `this.refs`
   (invalidated automatically when loops or `data-if` branches
   change).
+- `data-model="prop"` / `data-model.trim.number.lazy="prop"`:
+  Two-way binds `<input>` (text, checkbox, radio), `<textarea>`, and
+  `<select>` controls to a component prop (`setProps({ [prop]: val })`),
+  supporting `.trim`, `.number`, and `.lazy` modifiers.
 
 ### Lifecycle & Methods
 

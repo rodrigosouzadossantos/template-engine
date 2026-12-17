@@ -124,6 +124,7 @@ li button {
         data-ref="input"
         type="text"
         placeholder="Add a task..."
+        data-model.trim="draft"
         @keydown.enter="add"
       >
       <button type="button" @click="add">Add</button>
@@ -177,7 +178,9 @@ li button {
 
     function add() {
       const input = this.refs.input;
-      const text = input.value.trim();
+      const text = String(
+        this._props.draft || input?.value || ''
+      ).trim();
 
       if (!text) return;
 
@@ -193,10 +196,9 @@ li button {
         done: false
       });
 
-      this.setProps({ items });
+      this.setProps({ items, draft: '' });
 
-      input.value = '';
-      input.focus();
+      input?.focus();
     }
 
     function toggle(index) {

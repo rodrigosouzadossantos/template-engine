@@ -155,6 +155,7 @@
           spots: [],
           texts: [],
           attrs: [],
+          models: [],
           shows: [],
           conds: [],
           loops: [],
@@ -732,11 +733,16 @@
 
       const templateHTML = wrapper.innerHTML;
       const eventTypes = new Set();
+      let hasModel = false;
 
       this.#walk(
         templateElement.content,
         NodeFilter.SHOW_ELEMENT,
         (element) => {
+          if (this.#findModelAttr(element)) {
+            hasModel = true;
+          }
+
           for (const attribute of element.attributes) {
             if (attribute.name.startsWith("@")) {
               const base = attribute.name
@@ -778,6 +784,7 @@
             scriptText,
             moduleMethods,
             eventTypes,
+            hasModel,
             name,
           );
         }
@@ -935,6 +942,7 @@
       scriptText,
       moduleMethods,
       eventTypes,
+      hasModel,
       name,
     ) {
       try {
@@ -1034,6 +1042,14 @@
               }
             },
           );
+        }
+
+        if (hasModel) {
+          const onModel = (event) => {
+            this.#handleModelEvent(component, event);
+          };
+          state.shadow.addEventListener("input", onModel);
+          state.shadow.addEventListener("change", onModel);
         }
 
         state.ready = true;
@@ -1968,6 +1984,15 @@
                 "",
             });
           }
+
+          const modelAttr = this.#findModelAttr(element);
+          if (modelAttr) {
+            bindings.models.push({
+              element,
+              expression: modelAttr.value.trim(),
+              mods: modelAttr.name.split(".").slice(1),
+            });
+          }
         },
       );
     }
@@ -2041,6 +2066,18 @@
 
       for (const loop of bindings.loops) {
         this.#renderLoop(loop, context, state);
+      }
+
+      for (const binding of bindings.models) {
+        const value = this.#eval(
+          binding.expression,
+          context,
+        );
+        this.#applyModel(
+          binding.element,
+          value,
+          binding.mods,
+        );
       }
     }
 
@@ -2407,8 +2444,123 @@
             );
             element.style.display = visible ? "" : "none";
           }
+
+          const modelAttr = this.#findModelAttr(element);
+          if (modelAttr) {
+            const value = this.#eval(
+              modelAttr.value.trim(),
+              context,
+            );
+            this.#applyModel(
+              element,
+              value,
+              modelAttr.name.split(".").slice(1),
+            );
+          }
         },
       );
+    }
+
+    #findModelAttr(element) {
+      if (!element?.attributes) return null;
+
+      for (const attr of element.attributes) {
+        if (
+          attr.name === "data-model" ||
+          attr.name.startsWith("data-model.")
+        ) {
+          return attr;
+        }
+      }
+
+      return null;
+    }
+
+    #applyModel(element, value, mods = []) {
+      const tag = element.tagName.toLowerCase();
+      const type = (element.type || "").toLowerCase();
+
+      if (tag === "input" && type === "checkbox") {
+        element.checked = Boolean(value);
+        return;
+      }
+
+      if (tag === "input" && type === "radio") {
+        element.checked =
+          value != null && String(value) === element.value;
+        return;
+      }
+
+      const next = value == null ? "" : String(value);
+      if (element.value === next) return;
+
+      const isFocused =
+        element.getRootNode?.()?.activeElement === element;
+
+      if (isFocused) {
+        if (
+          mods.includes("trim") &&
+          element.value.trim() === next
+        ) {
+          return;
+        }
+        if (
+          mods.includes("number") &&
+          element.value !== "" &&
+          next !== "" &&
+          Number(element.value) === Number(next)
+        ) {
+          return;
+        }
+      }
+
+      element.value = next;
+    }
+
+    #handleModelEvent(component, event) {
+      const target = event.target;
+      if (target?.nodeType !== Node.ELEMENT_NODE) return;
+
+      const attr = this.#findModelAttr(target);
+      if (!attr) return;
+
+      const prop = attr.value.trim();
+      if (!prop) return;
+
+      const mods = attr.name.split(".").slice(1);
+      const tag = target.tagName.toLowerCase();
+      const type = (target.type || "").toLowerCase();
+      const usesChange =
+        tag === "select" ||
+        type === "checkbox" ||
+        type === "radio" ||
+        mods.includes("lazy");
+
+      if (event.type !== (usesChange ? "change" : "input")) {
+        return;
+      }
+
+      let value;
+
+      if (tag === "input" && type === "checkbox") {
+        value = target.checked;
+      } else if (tag === "input" && type === "radio") {
+        if (!target.checked) return;
+        value = target.value;
+      } else {
+        value = target.value;
+        if (mods.includes("trim")) {
+          value = value.trim();
+        }
+        if (mods.includes("number") && value !== "") {
+          const parsed = Number(value);
+          if (!Number.isNaN(parsed)) {
+            value = parsed;
+          }
+        }
+      }
+
+      component.setProps({ [prop]: value });
     }
 
     #runEventModifiers(event, target, attrName, modifiers) {

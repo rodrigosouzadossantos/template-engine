@@ -212,7 +212,10 @@ describe("TemplateEngine browser regressions", () => {
         const before = initialItems.length;
         const secondNode = initialItems[1];
 
-        el.refs.input.value = "Ship Playwright tests";
+        el.refs.input.value = "  Ship Playwright tests  ";
+        el.refs.input.dispatchEvent(
+          new Event("input", { bubbles: true }),
+        );
         el.refs.input.dispatchEvent(
           new KeyboardEvent("keydown", {
             key: "Enter",
@@ -1388,6 +1391,179 @@ describe("TemplateEngine browser regressions", () => {
         assert.equal(res.up.trendClass, "trend up");
         assert.equal(res.downClass, "trend down");
       });
+    },
+  );
+
+  it(
+    "supports two-way data-model across form controls",
+    async () => {
+      fixtures.set(
+        "model-demo.html",
+        `<template data-component="model-demo">
+          <input
+            type="text"
+            class="txt"
+            data-model.trim="name">
+          <input
+            type="text"
+            class="num"
+            data-model.number="age">
+          <input
+            type="text"
+            class="lazy"
+            data-model.lazy="bio">
+          <input
+            type="checkbox"
+            class="chk"
+            data-model="agree">
+          <input
+            type="radio"
+            name="tier"
+            value="free"
+            class="rad-free"
+            data-model="tier">
+          <input
+            type="radio"
+            name="tier"
+            value="pro"
+            class="rad-pro"
+            data-model="tier">
+          <select class="sel" data-model="role">
+            <option value="dev">Dev</option>
+            <option value="ops">Ops</option>
+          </select>
+        </template>`,
+      );
+
+      try {
+        await withPage(
+          `<model-demo
+            name="Ada"
+            age="30"
+            bio="hi"
+            agree="false"
+            tier="free"
+            role="dev"></model-demo>`,
+          async (p) => {
+            await waitReady(p, "model-demo");
+
+            const res = await p.evaluate(async () => {
+              const el = document.querySelector("model-demo");
+              const q = (s) => el._shadow.querySelector(s);
+
+              const initial = {
+                name: q(".txt").value,
+                age: q(".num").value,
+                agree: q(".chk").checked,
+                free: q(".rad-free").checked,
+                pro: q(".rad-pro").checked,
+                role: q(".sel").value,
+              };
+
+              q(".txt").focus();
+              q(".txt").value = "  Grace  ";
+              q(".txt").dispatchEvent(
+                new Event("input", { bubbles: true }),
+              );
+
+              q(".num").value = "42";
+              q(".num").dispatchEvent(
+                new Event("input", { bubbles: true }),
+              );
+
+              q(".lazy").value = "pending";
+              q(".lazy").dispatchEvent(
+                new Event("input", { bubbles: true }),
+              );
+              const lazyBeforeChange = el.getProps().bio;
+
+              q(".lazy").dispatchEvent(
+                new Event("change", { bubbles: true }),
+              );
+
+              q(".chk").checked = true;
+              q(".chk").dispatchEvent(
+                new Event("change", { bubbles: true }),
+              );
+
+              q(".rad-pro").checked = true;
+              q(".rad-pro").dispatchEvent(
+                new Event("change", { bubbles: true }),
+              );
+
+              q(".sel").value = "ops";
+              q(".sel").dispatchEvent(
+                new Event("change", { bubbles: true }),
+              );
+
+              await Promise.resolve();
+              const propsAfter = el.getProps();
+
+              q(".txt").focus();
+              q(".txt").value = "Buy ";
+              q(".txt").dispatchEvent(
+                new Event("input", { bubbles: true }),
+              );
+              await Promise.resolve();
+              const spaceTyped = {
+                prop: el.getProps().name,
+                dom: q(".txt").value,
+              };
+
+              q(".num").focus();
+              q(".num").value = "12.";
+              q(".num").dispatchEvent(
+                new Event("input", { bubbles: true }),
+              );
+              await Promise.resolve();
+              const decimalTyped = {
+                prop: el.getProps().age,
+                dom: q(".num").value,
+              };
+
+              q(".txt").focus();
+              el.setProps({ name: "" });
+              await Promise.resolve();
+
+              return {
+                initial,
+                lazyBeforeChange,
+                propsAfter,
+                spaceTyped,
+                decimalTyped,
+                clearedInput: q(".txt").value,
+              };
+            });
+
+            assert.deepEqual(res.initial, {
+              name: "Ada",
+              age: "30",
+              agree: false,
+              free: true,
+              pro: false,
+              role: "dev",
+            });
+            assert.equal(res.lazyBeforeChange, "hi");
+            assert.equal(res.propsAfter.name, "Grace");
+            assert.strictEqual(res.propsAfter.age, 42);
+            assert.equal(res.propsAfter.bio, "pending");
+            assert.equal(res.propsAfter.agree, true);
+            assert.equal(res.propsAfter.tier, "pro");
+            assert.equal(res.propsAfter.role, "ops");
+            assert.deepEqual(res.spaceTyped, {
+              prop: "Buy",
+              dom: "Buy ",
+            });
+            assert.deepEqual(res.decimalTyped, {
+              prop: 12,
+              dom: "12.",
+            });
+            assert.equal(res.clearedInput, "");
+          },
+        );
+      } finally {
+        fixtures.delete("model-demo.html");
+      }
     },
   );
 });
