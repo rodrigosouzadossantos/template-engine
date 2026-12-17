@@ -698,6 +698,13 @@
           .map((value) => value.trim())
           .filter(Boolean) || [];
 
+      const observedProps =
+        templateElement
+          .getAttribute("data-props")
+          ?.split(",")
+          .map((value) => value.trim().toLowerCase())
+          .filter(Boolean) || [];
+
       const styleElement = this.#findElement(
         templateElement.content,
         (element) =>
@@ -757,6 +764,10 @@
       const engine = this;
 
       class TemplateComponent extends HTMLElement {
+        static get observedAttributes() {
+          return observedProps;
+        }
+
         constructor() {
           super();
 
@@ -832,6 +843,20 @@
             state.destroyed = true;
             state.mounted = false;
           }
+        }
+
+        attributeChangedCallback(
+          attrName,
+          oldValue,
+          newValue,
+        ) {
+          if (oldValue === newValue) return;
+          const state = engine.#getState(this);
+          if (!state) return;
+
+          const parsed =
+            engine.#parseAttributeValue(newValue);
+          this.setProps({ [attrName]: parsed });
         }
 
         setProps(newProps = {}) {
@@ -1089,6 +1114,15 @@
       });
     }
 
+    #parseAttributeValue(value) {
+      if (value === null) return undefined;
+      try {
+        return JSON.parse(value);
+      } catch {
+        return value;
+      }
+    }
+
     async #mountComponent(component) {
       const state = this.#getState(component);
 
@@ -1100,24 +1134,22 @@
         return;
       }
 
-      if (Object.keys(state.props).length === 0) {
-        for (const attribute of component.attributes) {
-          const name = attribute.name;
-          const value = attribute.value;
+      for (const attribute of component.attributes) {
+        const name = attribute.name;
+        const value = attribute.value;
 
-          if (
-            name === "style" &&
-            value.trim() === "visibility: hidden;"
-          ) {
-            continue;
-          }
-
-          try {
-            state.props[name] = JSON.parse(value);
-          } catch {
-            state.props[name] = value;
-          }
+        if (Object.hasOwn(state.props, name)) {
+          continue;
         }
+
+        if (
+          name === "style" &&
+          value.trim() === "visibility: hidden;"
+        ) {
+          continue;
+        }
+
+        state.props[name] = this.#parseAttributeValue(value);
       }
 
       this.#render(component);

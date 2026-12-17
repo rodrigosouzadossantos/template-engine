@@ -151,6 +151,9 @@ method definitions via:
   Two-way binds `<input>` (text, checkbox, radio), `<textarea>`, and
   `<select>` controls to a component prop (`setProps({ [prop]: val })`),
   supporting `.trim`, `.number`, and `.lazy` modifiers.
+- `data-props="prop1, prop2"`: Declares observed HTML attributes on
+  `<template>` via `observedAttributes` so `setAttribute` /
+  `removeAttribute` on the host reactively triggers `setProps()`.
 
 ### Lifecycle & Methods
 

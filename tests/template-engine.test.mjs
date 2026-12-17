@@ -1566,4 +1566,85 @@ describe("TemplateEngine browser regressions", () => {
       }
     },
   );
+
+  it(
+    "reacts to observed attribute changes via data-props",
+    async () => {
+      fixtures.set(
+        "attr-demo.html",
+        `<template data-component="attr-demo" data-props="count">
+          <span class="lbl" data-spot="label"></span>
+          <span class="cnt" data-spot="count"></span>
+        </template>`,
+      );
+
+      const html = [
+        "<counter-widget></counter-widget>",
+        '<stat-card icon="users" label="Users" ' +
+          'value="10" trend="5" color="#f0a030"></stat-card>',
+        '<attr-demo label="hello" count="1"></attr-demo>',
+      ].join("\n");
+
+      try {
+        await withPage(html, async (p) => {
+          await waitReady(p, "counter-widget");
+          await waitReady(p, "stat-card");
+          await waitReady(p, "attr-demo");
+
+          const res = await p.evaluate(async () => {
+            const cw = document.querySelector("counter-widget");
+            cw.setAttribute("count", "42");
+
+            const sc = document.querySelector("stat-card");
+            sc.setAttribute("trend", "-7");
+
+            const ad = document.querySelector("attr-demo");
+            const initialAd = {
+              lbl: ad._shadow.querySelector(".lbl").textContent,
+              cnt: ad._shadow.querySelector(".cnt").textContent,
+            };
+            ad.setAttribute("count", "99");
+
+            await Promise.resolve();
+
+            const cwCount =
+              cw._shadow.querySelector(".count").textContent;
+            const scDown = {
+              cls: sc._shadow.querySelector(".trend").className,
+              val: sc._shadow.querySelector(".trend span")
+                .textContent,
+            };
+
+            sc.removeAttribute("trend");
+            await Promise.resolve();
+
+            return {
+              cwCount,
+              cwProp: cw.getProps().count,
+              scDown,
+              scTrendExists: Boolean(
+                sc._shadow.querySelector(".trend"),
+              ),
+              initialAd,
+              updatedAdCnt:
+                ad._shadow.querySelector(".cnt").textContent,
+            };
+          });
+
+          assert.equal(res.cwCount, "42");
+          assert.strictEqual(res.cwProp, 42);
+          assert.equal(res.scDown.cls, "trend down");
+          assert.equal(res.scDown.val, "-7");
+          assert.equal(res.scTrendExists, false);
+          assert.deepEqual(res.initialAd, {
+            lbl: "hello",
+            cnt: "1",
+          });
+          assert.equal(res.updatedAdCnt, "99");
+        });
+      } finally {
+        fixtures.delete("attr-demo.html");
+      }
+    },
+  );
 });
