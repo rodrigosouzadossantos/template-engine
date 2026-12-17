@@ -243,6 +243,7 @@
       <li
         class="nav-item"
         data-for="(item, index) in items"
+        data-key="item.id ?? item.label"
         :class="item.active ? 'active' : ''"
         @click="select(index)"
       >

@@ -208,8 +208,9 @@ describe("TemplateEngine browser regressions", () => {
         const el = document.querySelector("todo-list");
         const itemSel =
           "ul > li[data-template-engine-loop-item]";
-        const before =
-          el._shadow.querySelectorAll(itemSel).length;
+        const initialItems = el._shadow.querySelectorAll(itemSel);
+        const before = initialItems.length;
+        const secondNode = initialItems[1];
 
         el.refs.input.value = "Ship Playwright tests";
         el._shadow.querySelector(".form button").click();
@@ -224,16 +225,24 @@ describe("TemplateEngine browser regressions", () => {
           .click();
         await Promise.resolve();
 
-        const afterRemove =
-          el._shadow.querySelectorAll(itemSel).length;
+        const remaining = el._shadow.querySelectorAll(itemSel);
+        const afterRemove = remaining.length;
+        const reusedSecond = remaining[0] === secondNode;
 
-        return { before, afterAdd, inputVal, afterRemove };
+        return {
+          before,
+          afterAdd,
+          inputVal,
+          afterRemove,
+          reusedSecond,
+        };
       });
 
       assert.equal(counts.before, 2);
       assert.equal(counts.afterAdd, 3);
       assert.equal(counts.inputVal, "");
       assert.equal(counts.afterRemove, 2);
+      assert.equal(counts.reusedSecond, true);
     });
   });
 

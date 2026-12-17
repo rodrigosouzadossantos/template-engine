@@ -130,7 +130,10 @@ li button {
     </div>
 
     <ul>
-      <li data-for="(item, index) in items">
+      <li
+        data-for="(item, index) in items"
+        data-key="item.id ?? item.text"
+      >
         <input
           type="checkbox"
           :checked="item.done"
@@ -161,8 +164,12 @@ li button {
       if (!Array.isArray(this._props.items)) {
         this.setProps({
           items: [
-            { text: 'Buy milk', done: false },
-            { text: 'Review component API', done: true }
+            { id: 1, text: 'Buy milk', done: false },
+            {
+              id: 2,
+              text: 'Review component API',
+              done: true
+            }
           ]
         });
       }
@@ -178,7 +185,10 @@ li button {
         ? [...this._props.items]
         : [];
 
+      this._nextId = (this._nextId || items.length) + 1;
+
       items.push({
+        id: this._nextId,
         text,
         done: false
       });
