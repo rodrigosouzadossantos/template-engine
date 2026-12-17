@@ -233,6 +233,9 @@ transpiling and minifying JS/CSS/HTML from `src/`, `examples/`, and
   shared `CSSStyleSheet` and adopted across all component instances.
   Failed shared stylesheet fetches are evicted from cache so retries
   can succeed.
-- **Expressions:** Compiled binding expressions are cached (up to
-  500 entries) to avoid repeated `new Function` allocations, and
-  invalid expressions log a `TemplateEngineExpressionError` warning.
+- **Expressions:** Binding expressions are parsed into a cached AST
+  (up to 500 entries) and evaluated without `new Function`,
+  enabling strict CSP (`script-src 'self'` without `'unsafe-eval'`).
+  Access to `__proto__`, `prototype`, and `constructor` is blocked,
+  and invalid expressions log a `TemplateEngineExpressionError`
+  warning.

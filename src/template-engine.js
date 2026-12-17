@@ -60,6 +60,43 @@
       "do",
     ]);
 
+    static #BLOCKED_PROPS = new Set([
+      "__proto__",
+      "prototype",
+      "constructor",
+    ]);
+
+    static #SAFE_GLOBALS = Object.freeze({
+      Number,
+      String,
+      Boolean,
+      Math,
+      Array,
+      Object,
+      JSON,
+      Date,
+      isNaN,
+      isFinite,
+      parseInt,
+      parseFloat,
+      encodeURIComponent,
+      decodeURIComponent,
+      Infinity,
+      NaN,
+    });
+
+    static #MULTI_OPS = [
+      "===",
+      "!==",
+      "<=",
+      ">=",
+      "==",
+      "!=",
+      "&&",
+      "||",
+      "??",
+    ];
+
     #registry = new Map();
     #loadingTrack = new Set();
     #waitingComponents = new Map();
@@ -2276,39 +2313,572 @@
       return result;
     }
 
+    #tokenizeExpression(source) {
+      const tokens = [];
+      let i = 0;
+
+      while (i < source.length) {
+        const ch = source[i];
+
+        if (/\s/.test(ch)) {
+          i++;
+          continue;
+        }
+
+        if (
+          ch === "?" &&
+          source[i + 1] === "." &&
+          !/\d/.test(source[i + 2] || "")
+        ) {
+          tokens.push({ type: "op", value: "?." });
+          i += 2;
+          continue;
+        }
+
+        const multi = TemplateEngine.#MULTI_OPS.find(
+          (op) => source.startsWith(op, i),
+        );
+        if (multi) {
+          tokens.push({ type: "op", value: multi });
+          i += multi.length;
+          continue;
+        }
+
+        if (ch === "'" || ch === '"') {
+          let value = "";
+          let closed = false;
+          i++;
+
+          while (i < source.length) {
+            const c = source[i++];
+            if (c === ch) {
+              closed = true;
+              break;
+            }
+            if (c === "\\") {
+              if (i >= source.length) break;
+              const esc = source[i++];
+              if (esc === "n") value += "\n";
+              else if (esc === "r") value += "\r";
+              else if (esc === "t") value += "\t";
+              else value += esc;
+            } else {
+              value += c;
+            }
+          }
+
+          if (!closed) {
+            throw new TemplateEngineExpressionError(
+              `Unterminated string in "${source}"`,
+            );
+          }
+          tokens.push({ type: "str", value });
+          continue;
+        }
+
+        if (
+          /\d/.test(ch) ||
+          (ch === "." && /\d/.test(source[i + 1] || ""))
+        ) {
+          const rest = source.slice(i);
+          const m = rest.match(
+            /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/,
+          );
+          if (m) {
+            tokens.push({
+              type: "num",
+              value: Number(m[0]),
+            });
+            i += m[0].length;
+            continue;
+          }
+        }
+
+        if (/[A-Za-z_$]/.test(ch)) {
+          let end = i + 1;
+          while (
+            end < source.length &&
+            /[\w$]/.test(source[end])
+          ) {
+            end++;
+          }
+          tokens.push({
+            type: "id",
+            value: source.slice(i, end),
+          });
+          i = end;
+          continue;
+        }
+
+        if ("!+-*/%<>".includes(ch)) {
+          tokens.push({ type: "op", value: ch });
+          i++;
+          continue;
+        }
+
+        if ("()[]{},:?.".includes(ch)) {
+          tokens.push({ type: "punc", value: ch });
+          i++;
+          continue;
+        }
+
+        throw new TemplateEngineExpressionError(
+          `Unexpected char "${ch}" in "${source}"`,
+        );
+      }
+
+      return tokens;
+    }
+
+    #parseExpression(source) {
+      const tokens = this.#tokenizeExpression(source);
+      let pos = 0;
+
+      const peek = () => tokens[pos];
+      const match = (type, value) => {
+        const tok = tokens[pos];
+        if (!tok || tok.type !== type) return false;
+        if (value !== undefined && tok.value !== value) {
+          return false;
+        }
+        pos++;
+        return true;
+      };
+      const expect = (type, value) => {
+        const tok = tokens[pos];
+        if (
+          !tok ||
+          tok.type !== type ||
+          (value !== undefined && tok.value !== value)
+        ) {
+          throw new TemplateEngineExpressionError(
+            `Invalid expression syntax: "${source}"`,
+          );
+        }
+        pos++;
+        return tok;
+      };
+
+      const parseArgs = () => {
+        const args = [];
+        while (
+          peek() &&
+          !(peek().type === "punc" && peek().value === ")")
+        ) {
+          args.push(parseCond());
+          if (!match("punc", ",")) break;
+        }
+        expect("punc", ")");
+        return args;
+      };
+
+      const parsePrimary = () => {
+        const tok = peek();
+        if (!tok) {
+          throw new TemplateEngineExpressionError(
+            `Unexpected end of "${source}"`,
+          );
+        }
+
+        if (tok.type === "num" || tok.type === "str") {
+          pos++;
+          return { type: "lit", value: tok.value };
+        }
+
+        if (tok.type === "id") {
+          pos++;
+          if (tok.value === "true") {
+            return { type: "lit", value: true };
+          }
+          if (tok.value === "false") {
+            return { type: "lit", value: false };
+          }
+          if (tok.value === "null") {
+            return { type: "lit", value: null };
+          }
+          if (tok.value === "undefined") {
+            return { type: "lit", value: undefined };
+          }
+          return { type: "id", name: tok.value };
+        }
+
+        if (match("punc", "(")) {
+          const expr = parseCond();
+          expect("punc", ")");
+          return expr;
+        }
+
+        if (match("punc", "[")) {
+          const items = [];
+          while (
+            peek() &&
+            !(peek().type === "punc" && peek().value === "]")
+          ) {
+            items.push(parseCond());
+            if (!match("punc", ",")) break;
+          }
+          expect("punc", "]");
+          return { type: "array", items };
+        }
+
+        if (match("punc", "{")) {
+          const entries = [];
+          while (
+            peek() &&
+            !(peek().type === "punc" && peek().value === "}")
+          ) {
+            const keyTok = peek();
+            if (
+              keyTok?.type !== "id" &&
+              keyTok?.type !== "str"
+            ) {
+              throw new TemplateEngineExpressionError(
+                `Invalid object key in "${source}"`,
+              );
+            }
+            pos++;
+            const value = match("punc", ":")
+              ? parseCond()
+              : { type: "id", name: keyTok.value };
+            entries.push({ key: keyTok.value, value });
+            if (!match("punc", ",")) break;
+          }
+          expect("punc", "}");
+          return { type: "object", entries };
+        }
+
+        throw new TemplateEngineExpressionError(
+          `Unexpected token "${tok.value}" in "${source}"`,
+        );
+      };
+
+      const parsePostfix = () => {
+        let node = parsePrimary();
+
+        while (peek()) {
+          if (match("punc", ".")) {
+            const prop = expect("id");
+            node = {
+              type: "member",
+              object: node,
+              prop: prop.value,
+              computed: false,
+              optional: false,
+            };
+          } else if (match("op", "?.")) {
+            if (match("punc", "[")) {
+              const prop = parseCond();
+              expect("punc", "]");
+              node = {
+                type: "member",
+                object: node,
+                prop,
+                computed: true,
+                optional: true,
+              };
+            } else if (match("punc", "(")) {
+              node = {
+                type: "call",
+                callee: node,
+                args: parseArgs(),
+                optional: true,
+              };
+            } else {
+              const prop = expect("id");
+              node = {
+                type: "member",
+                object: node,
+                prop: prop.value,
+                computed: false,
+                optional: true,
+              };
+            }
+          } else if (match("punc", "[")) {
+            const prop = parseCond();
+            expect("punc", "]");
+            node = {
+              type: "member",
+              object: node,
+              prop,
+              computed: true,
+              optional: false,
+            };
+          } else if (match("punc", "(")) {
+            node = {
+              type: "call",
+              callee: node,
+              args: parseArgs(),
+              optional: false,
+            };
+          } else {
+            break;
+          }
+        }
+
+        return node;
+      };
+
+      const parseUnary = () => {
+        const tok = peek();
+        if (
+          tok &&
+          ((tok.type === "op" && "!-+".includes(tok.value)) ||
+            (tok.type === "id" && tok.value === "typeof"))
+        ) {
+          pos++;
+          return {
+            type: "unary",
+            op: tok.value,
+            arg: parseUnary(),
+          };
+        }
+        return parsePostfix();
+      };
+
+      const parseBin = (next, ops) => {
+        let left = next();
+        while (
+          peek()?.type === "op" &&
+          ops.includes(peek().value)
+        ) {
+          const op = peek().value;
+          pos++;
+          left = { type: "binary", op, left, right: next() };
+        }
+        return left;
+      };
+
+      const parseMul = () => parseBin(parseUnary, ["*", "/", "%"]);
+      const parseAdd = () => parseBin(parseMul, ["+", "-"]);
+      const parseRel = () =>
+        parseBin(parseAdd, ["<", "<=", ">", ">="]);
+      const parseEq = () =>
+        parseBin(parseRel, ["===", "!==", "==", "!="]);
+      const parseAnd = () => parseBin(parseEq, ["&&"]);
+      const parseOr = () => parseBin(parseAnd, ["||"]);
+      const parseNullish = () => parseBin(parseOr, ["??"]);
+
+      const parseCond = () => {
+        const test = parseNullish();
+        if (!match("punc", "?")) return test;
+        const consequent = parseCond();
+        expect("punc", ":");
+        const alternate = parseCond();
+        return { type: "cond", test, consequent, alternate };
+      };
+
+      const ast = parseCond();
+      if (pos < tokens.length) {
+        throw new TemplateEngineExpressionError(
+          `Unexpected token "${tokens[pos].value}"`,
+        );
+      }
+
+      return ast;
+    }
+
+    #readProp(obj, prop, optional) {
+      if (optional && obj == null) return undefined;
+      if (obj == null) {
+        throw new TypeError(
+          "Cannot read property of nullish value",
+        );
+      }
+      const key = String(prop);
+      if (TemplateEngine.#BLOCKED_PROPS.has(key)) {
+        throw new TemplateEngineExpressionError(
+          `Blocked property "${key}"`,
+        );
+      }
+      return obj[key];
+    }
+
+    #applyBinaryOp(op, left, right) {
+      switch (op) {
+        case "+":
+          return left + right;
+        case "-":
+          return left - right;
+        case "*":
+          return left * right;
+        case "/":
+          return left / right;
+        case "%":
+          return left % right;
+        case "<":
+          return left < right;
+        case "<=":
+          return left <= right;
+        case ">":
+          return left > right;
+        case ">=":
+          return left >= right;
+        case "===":
+          return left === right;
+        case "!==":
+          return left !== right;
+        case "==":
+          // biome-ignore lint/suspicious/noDoubleEquals: JS ==
+          return left == right;
+        case "!=":
+          // biome-ignore lint/suspicious/noDoubleEquals: JS !=
+          return left != right;
+        default:
+          throw new TemplateEngineExpressionError(
+            `Unsupported operator "${op}"`,
+          );
+      }
+    }
+
+    #evaluateAst(node, context) {
+      switch (node.type) {
+        case "lit":
+          return node.value;
+        case "id":
+          if (Object.hasOwn(context, node.name)) {
+            return context[node.name];
+          }
+          if (
+            Object.hasOwn(
+              TemplateEngine.#SAFE_GLOBALS,
+              node.name,
+            )
+          ) {
+            return TemplateEngine.#SAFE_GLOBALS[node.name];
+          }
+          return undefined;
+        case "array":
+          return node.items.map((item) =>
+            this.#evaluateAst(item, context),
+          );
+        case "object": {
+          const obj = {};
+          for (const entry of node.entries) {
+            if (TemplateEngine.#BLOCKED_PROPS.has(entry.key)) {
+              throw new TemplateEngineExpressionError(
+                `Blocked property "${entry.key}"`,
+              );
+            }
+            obj[entry.key] = this.#evaluateAst(
+              entry.value,
+              context,
+            );
+          }
+          return obj;
+        }
+        case "unary": {
+          const val = this.#evaluateAst(node.arg, context);
+          if (node.op === "typeof") return typeof val;
+          if (node.op === "!") return !val;
+          if (node.op === "-") return -val;
+          return +val;
+        }
+        case "binary": {
+          const left = this.#evaluateAst(node.left, context);
+          if (node.op === "&&") {
+            return left
+              ? this.#evaluateAst(node.right, context)
+              : left;
+          }
+          if (node.op === "||") {
+            return left
+              ? left
+              : this.#evaluateAst(node.right, context);
+          }
+          if (node.op === "??") {
+            return left != null
+              ? left
+              : this.#evaluateAst(node.right, context);
+          }
+          const right = this.#evaluateAst(node.right, context);
+          return this.#applyBinaryOp(node.op, left, right);
+        }
+        case "cond":
+          return this.#evaluateAst(node.test, context)
+            ? this.#evaluateAst(node.consequent, context)
+            : this.#evaluateAst(node.alternate, context);
+        case "member": {
+          const obj = this.#evaluateAst(node.object, context);
+          const prop = node.computed
+            ? this.#evaluateAst(node.prop, context)
+            : node.prop;
+          return this.#readProp(obj, prop, node.optional);
+        }
+        case "call": {
+          let thisArg = context.self;
+          let fn;
+
+          if (node.callee.type === "member") {
+            const obj = this.#evaluateAst(
+              node.callee.object,
+              context,
+            );
+            const prop = node.callee.computed
+              ? this.#evaluateAst(node.callee.prop, context)
+              : node.callee.prop;
+            fn = this.#readProp(
+              obj,
+              prop,
+              node.callee.optional,
+            );
+            thisArg = obj;
+          } else {
+            fn = this.#evaluateAst(node.callee, context);
+          }
+
+          if (node.optional && fn == null) return undefined;
+          if (typeof fn !== "function") {
+            throw new TypeError("Target is not a function");
+          }
+          if (
+            fn === Function ||
+            // biome-ignore lint/security/noGlobalEval: block
+            fn === globalThis.eval
+          ) {
+            throw new TemplateEngineExpressionError(
+              "Blocked dynamic function call",
+            );
+          }
+          const args = node.args.map((a) =>
+            this.#evaluateAst(a, context),
+          );
+          return fn.apply(thisArg, args);
+        }
+        default:
+          throw new TemplateEngineExpressionError(
+            `Unknown AST node "${node.type}"`,
+          );
+      }
+    }
+
     #eval(expression, context) {
       try {
         if (!expression) {
           return undefined;
         }
 
-        const keys = Object.keys(context);
-        const values = Object.values(context);
-        const cacheKey = `${keys.join(",")}\0${expression}`;
+        let ast = this.#exprCache.get(expression);
 
-        let fn = this.#exprCache.get(cacheKey);
-
-        if (!fn) {
+        if (!ast) {
           if (this.#exprCache.size > 500) {
             this.#exprCache.clear();
           }
 
-          fn = new Function(
-            ...keys,
-            `"use strict"; return (${expression});`,
-          );
-          this.#exprCache.set(cacheKey, fn);
+          ast = this.#parseExpression(expression);
+          this.#exprCache.set(expression, ast);
         }
 
-        return fn(...values);
+        return this.#evaluateAst(ast, context);
       } catch (error) {
-        console.warn(
-          new TemplateEngineExpressionError(
-            `Failed to evaluate "${expression}": ` +
-              error.message,
-            { cause: error },
-          ),
-        );
+        const warning =
+          error instanceof TemplateEngineExpressionError
+            ? error
+            : new TemplateEngineExpressionError(
+                `Failed to evaluate "${expression}": ` +
+                  error.message,
+                { cause: error },
+              );
+        console.warn(warning);
         return undefined;
       }
     }

@@ -89,9 +89,9 @@ describe("TemplateEngine browser regressions", () => {
     server = createServer((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
       const key = url.pathname.replace(/^\/+/, "");
-      const body = fixtures.get(key) ?? assets.get(key);
+      const entry = fixtures.get(key) ?? assets.get(key);
 
-      if (!body) {
+      if (!entry) {
         res.writeHead(404, {
           "Content-Type": "text/plain; charset=utf-8",
         });
@@ -99,10 +99,16 @@ describe("TemplateEngine browser regressions", () => {
         return;
       }
 
+      const isObj =
+        typeof entry === "object" && !Buffer.isBuffer(entry);
+      const body = isObj ? entry.body : entry;
       const ext = path.extname(key).toLowerCase();
       const mime =
         MIME_TYPES[ext] || "application/octet-stream";
-      res.writeHead(200, { "Content-Type": mime });
+      res.writeHead(200, {
+        "Content-Type": mime,
+        ...(isObj ? entry.headers : {}),
+      });
       res.end(body);
     });
 
@@ -123,8 +129,11 @@ describe("TemplateEngine browser regressions", () => {
     await new Promise((resolve) => server?.close(resolve));
   });
 
-  async function withPage(html, fn) {
-    fixtures.set("test-page.html", buildShellPage(html));
+  async function withPage(html, fn, options = {}) {
+    fixtures.set("test-page.html", {
+      body: buildShellPage(html),
+      headers: options.headers || {},
+    });
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", (err) => errors.push(err));
@@ -735,6 +744,136 @@ describe("TemplateEngine browser regressions", () => {
       );
     } finally {
       fixtures.delete("nested-keyed-demo.html");
+    }
+  });
+
+  it("evaluates expressions under strict CSP", async () => {
+    fixtures.set(
+      "csp-demo.html",
+      `<template data-component="csp-demo">
+        <span
+          class="badge"
+          :class="Number(score) >= 10 ? 'high' : 'low'"
+          data-spot="label ?? 'untitled'"></span>
+        <span
+          class="math"
+          data-spot="Math.max(2, Number(score))"></span>
+        <span
+          class="chain"
+          data-spot="user?.name ?? 'anon'"></span>
+        <span
+          class="idx"
+          data-spot="tags.indexOf('b') !== -1 ? 'yes' : 'no'">
+        </span>
+        <span
+          class="lit"
+          data-if="!hidden && [1, 2].length === 2"
+          data-spot="({ ok: 'ready' }).ok"></span>
+      </template>`,
+    );
+
+    const cspHeaders = {
+      "Content-Security-Policy": "script-src 'self'",
+    };
+
+    try {
+      await withPage(
+        '<csp-demo score="12" hidden="false"></csp-demo>',
+        async (p) => {
+          await waitReady(p, "csp-demo");
+
+          const res = await p.evaluate(async () => {
+            let cspViolations = 0;
+            document.addEventListener(
+              "securitypolicyviolation",
+              () => {
+                cspViolations++;
+              },
+            );
+
+            const el = document.querySelector("csp-demo");
+            el.setProps({
+              score: "12",
+              hidden: false,
+              tags: ["a", "b"],
+              user: null,
+            });
+            await Promise.resolve();
+
+            const q = (s) => el._shadow.querySelector(s);
+            return {
+              badgeClass: q(".badge").className,
+              badgeText: q(".badge").textContent,
+              mathText: q(".math").textContent,
+              chainText: q(".chain").textContent,
+              idxText: q(".idx").textContent,
+              litText: q(".lit").textContent,
+              litDisplay: q(".lit").style.display,
+              cspViolations,
+            };
+          });
+
+          assert.equal(res.badgeClass, "badge high");
+          assert.equal(res.badgeText, "untitled");
+          assert.equal(res.mathText, "12");
+          assert.equal(res.chainText, "anon");
+          assert.equal(res.idxText, "yes");
+          assert.equal(res.litText, "ready");
+          assert.equal(res.litDisplay, "");
+          assert.equal(res.cspViolations, 0);
+        },
+        { headers: cspHeaders },
+      );
+    } finally {
+      fixtures.delete("csp-demo.html");
+    }
+  });
+
+  it("blocks prototype and constructor access", async () => {
+    fixtures.set(
+      "proto-demo.html",
+      `<template data-component="proto-demo">
+        <span class="ctor" data-spot="self.constructor"></span>
+        <span
+          class="proto"
+          data-spot="item['__proto__']"></span>
+      </template>`,
+    );
+
+    try {
+      await withPage("<proto-demo></proto-demo>", async (p) => {
+        const warnings = [];
+        p.on("console", (msg) => {
+          if (msg.type() === "warning") {
+            warnings.push(msg.text());
+          }
+        });
+
+        await waitReady(p, "proto-demo");
+
+        const res = await p.evaluate(async () => {
+          const el = document.querySelector("proto-demo");
+          el.setProps({ item: { name: "safe" } });
+          await Promise.resolve();
+          return {
+            ctor: el._shadow.querySelector(".ctor").textContent,
+            proto:
+              el._shadow.querySelector(".proto").textContent,
+          };
+        });
+
+        assert.equal(res.ctor, "");
+        assert.equal(res.proto, "");
+        const blocked = warnings.filter((w) =>
+          w.includes("Blocked property"),
+        );
+        assert.ok(
+          blocked.length >= 2,
+          `Expected blocked warnings, got: ${warnings.join(", ")}`,
+        );
+      });
+    } finally {
+      fixtures.delete("proto-demo.html");
     }
   });
 });
