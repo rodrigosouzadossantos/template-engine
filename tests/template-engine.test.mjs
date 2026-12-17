@@ -1254,4 +1254,140 @@ describe("TemplateEngine browser regressions", () => {
       });
     },
   );
+
+  it(
+    "supports :class and :style object/array syntax",
+    async () => {
+      fixtures.set(
+        "style-demo.html",
+        `<template data-component="style-demo">
+          <div
+            class="box"
+            data-show="visible"
+            :class="{ on: active, muted: !active }"
+            :style="{
+              backgroundColor: bg,
+              '--accent': accent,
+              opacity: alpha
+            }"></div>
+          <span
+            class="lbl"
+            :class="['tag', bold && 'strong']">ok</span>
+        </template>`,
+      );
+
+      try {
+        await withPage("<style-demo></style-demo>", async (p) => {
+          await waitReady(p, "style-demo");
+
+          const res = await p.evaluate(async () => {
+            const el = document.querySelector("style-demo");
+            el.setProps({
+              visible: false,
+              active: true,
+              bold: true,
+              bg: "#112233",
+              accent: "#f0a030",
+              alpha: "0.5",
+            });
+            await Promise.resolve();
+
+            const box = el._shadow.querySelector(".box");
+            const lbl = el._shadow.querySelector(".lbl");
+            const first = {
+              boxClass: box.className,
+              lblClass: lbl.className,
+              bg: box.style.backgroundColor,
+              accent: box.style.getPropertyValue("--accent"),
+              opacity: box.style.opacity,
+              display: box.style.display,
+            };
+
+            el.setProps({
+              visible: true,
+              active: false,
+              bold: false,
+              bg: "#223344",
+              accent: "#ffffff",
+              alpha: null,
+            });
+            await Promise.resolve();
+
+            return {
+              first,
+              second: {
+                boxClass: box.className,
+                lblClass: lbl.className,
+                bg: box.style.backgroundColor,
+                accent:
+                  box.style.getPropertyValue("--accent"),
+                opacity: box.style.opacity,
+                display: box.style.display,
+              },
+            };
+          });
+
+          assert.deepEqual(res.first, {
+            boxClass: "box on",
+            lblClass: "lbl tag strong",
+            bg: "rgb(17, 34, 51)",
+            accent: "#f0a030",
+            opacity: "0.5",
+            display: "none",
+          });
+          assert.deepEqual(res.second, {
+            boxClass: "box muted",
+            lblClass: "lbl tag",
+            bg: "rgb(34, 51, 68)",
+            accent: "#ffffff",
+            opacity: "",
+            display: "",
+          });
+        });
+      } finally {
+        fixtures.delete("style-demo.html");
+      }
+    },
+  );
+
+  it(
+    "renders stat-card with :style and :class object syntax",
+    async () => {
+      const html =
+        '<stat-card icon="users" label="Users" ' +
+        'value="42" trend="5" color="#f0a030"></stat-card>';
+
+      await withPage(html, async (p) => {
+        await waitReady(p, "stat-card");
+
+        const res = await p.evaluate(async () => {
+          const el = document.querySelector("stat-card");
+          const wrap =
+            el._shadow.querySelector(".icon-wrap");
+          const icon = el._shadow.querySelector(".icon");
+          const trend = el._shadow.querySelector(".trend");
+
+          const up = {
+            hasBg: Boolean(wrap.style.background),
+            color: icon.style.color,
+            trendClass: trend.className,
+          };
+
+          el.setProps({ trend: -2 });
+          await Promise.resolve();
+
+          return {
+            up,
+            downClass:
+              el._shadow.querySelector(".trend").className,
+          };
+        });
+
+        assert.equal(res.up.hasBg, true);
+        assert.equal(res.up.color, "rgb(240, 160, 48)");
+        assert.equal(res.up.trendClass, "trend up");
+        assert.equal(res.downClass, "trend down");
+      });
+    },
+  );
 });

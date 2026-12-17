@@ -142,7 +142,7 @@ li button {
 
         <span
           class="text"
-          :class="item.done ? 'done' : ''"
+          :class="{ done: item.done }"
           data-spot="item.text"></span>
 
         <button type="button" @click="remove(index)">

@@ -231,7 +231,7 @@
     }
   </style>
 
-  <div class="drawer" :class="expanded ? 'expanded' : ''">
+  <div class="drawer" :class="{ expanded }">
     <div class="header">
       <button class="toggle-btn" type="button" @click="toggle">
         <i class="fa-solid fa-bars"></i>
@@ -244,7 +244,7 @@
         class="nav-item"
         data-for="(item, index) in items"
         data-key="item.id ?? item.label"
-        :class="item.active ? 'active' : ''"
+        :class="{ active: item.active }"
         @click="select(index)"
       >
         <div class="icon-wrap">

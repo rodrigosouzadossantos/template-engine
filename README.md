@@ -131,10 +131,14 @@ method definitions via:
   `data-key="expr"` to reconcile DOM nodes in place by key,
   preserving element identity, child state, and input focus across
   reorders and updates.
-- `:attr="expr"` / `:class="expr"`: Binds dynamic attributes and DOM
-  properties (`value`, `checked`, `disabled`, etc.). `:class`
-  preserves static classes even inside loops, and `:value` skips
-  overwriting the currently focused element inside Shadow DOM.
+- `:attr="expr"` / `:class="expr"` / `:style="expr"`: Binds dynamic
+  attributes and DOM properties (`value`, `checked`, `disabled`,
+  etc.). `:class` accepts strings, arrays, or `{ cls: cond }`
+  objects while preserving static classes even inside loops.
+  `:style` accepts strings or `{ prop: val }` objects (supporting
+  camelCase keys, `--custom-prop` variables, and automatic removal
+  of stale keys). `:value` skips overwriting the currently focused
+  element inside Shadow DOM.
 - `@event.modifier="handler(args)"`: Shadow-root delegated event
   handling supporting `event`, `e`, `$event`, loop variables, and
   chained modifiers: `.prevent`, `.stop`, `.self`, `.once`, plus

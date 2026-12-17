@@ -80,12 +80,12 @@
   <div class="card">
     <div
       class="icon-wrap"
-      :style="'background:' + color + '18'"
+      :style="{ background: color + '18' }"
     >
       <i
         class="icon fa-solid"
         :class="'fa-' + icon"
-        :style="'color:' + color"
+        :style="{ color }"
       ></i>
     </div>
 
@@ -102,7 +102,7 @@
 
       <span
         class="trend"
-        :class="Number(trend) >= 0 ? 'up' : 'down'"
+        :class="{ up: Number(trend) >= 0, down: Number(trend) < 0 }"
         data-if="trend !== null && trend !== undefined"
       >
         <i

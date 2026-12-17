@@ -320,7 +320,7 @@
 
                     <span
                       class="text"
-                      :class="item.done ? 'done' : ''"
+                      :class="{ done: item.done }"
                       data-spot="item.text"></span>
 
                     <button type="button" @click="remove(index)">
@@ -540,7 +540,8 @@
     data-spot | data-spot="name" | Evaluates the expression and writes the result as text content.
     data-text | data-text="name + ' - ' + role" | Evaluates an expression and writes the result as text content.
     :attr | :class="type" | Dynamically binds an HTML attribute or supported DOM property.
-    :class | :class="active ? 'positive' : 'negative'" | Dynamically evaluates class expressions while preserving base classes.
+    :class | :class="{ active: item.active }" | Accepts string, array, or { class: cond } object syntax while preserving base classes.
+    :style | :style="{ color, backgroundColor: bg }" | Accepts string or object syntax (camelCase, --custom-prop, auto-clears removed keys).
     @event | @click="increment" | Calls a component method when the event occurs.
     @event.modifier | @keydown.enter="add" | Supports .prevent, .stop, .self, .once, and key filters (.enter, .escape, .tab, .space, .up, .down, .left, .right).
     @event="method(args)" | @click="remove(index)" | Calls a component method with evaluated arguments.

@@ -2011,9 +2011,10 @@
         );
 
         if (binding.attr === "class") {
+          const dynamicClass = this.#formatClassValue(value);
           binding.element.setAttribute(
             "class",
-            `${binding.baseClass} ${value || ""}`.trim(),
+            `${binding.baseClass} ${dynamicClass}`.trim(),
           );
           continue;
         }
@@ -2385,9 +2386,11 @@
                 element.getAttribute(
                   "data-template-engine-base-class",
                 ) || "";
+              const dynamicClass =
+                this.#formatClassValue(value);
               element.setAttribute(
                 "class",
-                `${baseClass} ${value || ""}`.trim(),
+                `${baseClass} ${dynamicClass}`.trim(),
               );
               continue;
             }
@@ -2442,7 +2445,87 @@
       return true;
     }
 
+    #formatClassValue(value) {
+      if (!value) return "";
+      if (typeof value === "string") return value.trim();
+
+      if (Array.isArray(value)) {
+        return value
+          .map((item) => this.#formatClassValue(item))
+          .filter(Boolean)
+          .join(" ");
+      }
+
+      if (typeof value === "object") {
+        return Object.entries(value)
+          .filter(([, active]) => Boolean(active))
+          .map(([cls]) => cls.trim())
+          .filter(Boolean)
+          .join(" ");
+      }
+
+      return "";
+    }
+
+    #toCssProperty(name) {
+      if (name.startsWith("--")) return name;
+      return name.replace(
+        /[A-Z]/g,
+        (match) => `-${match.toLowerCase()}`,
+      );
+    }
+
+    #applyStyle(element, value) {
+      if (
+        value &&
+        typeof value === "object" &&
+        !Array.isArray(value)
+      ) {
+        const prevKeys =
+          element.__templateEngineStyleKeys || new Set();
+        const nextKeys = new Set();
+
+        for (const [rawKey, rawVal] of Object.entries(
+          value,
+        )) {
+          const prop = this.#toCssProperty(rawKey);
+          if (
+            rawVal == null ||
+            rawVal === false ||
+            rawVal === ""
+          ) {
+            element.style.removeProperty(prop);
+          } else {
+            element.style.setProperty(prop, String(rawVal));
+            nextKeys.add(prop);
+          }
+        }
+
+        for (const oldProp of prevKeys) {
+          if (!nextKeys.has(oldProp)) {
+            element.style.removeProperty(oldProp);
+          }
+        }
+
+        element.__templateEngineStyleKeys = nextKeys;
+        return;
+      }
+
+      element.__templateEngineStyleKeys = null;
+
+      if (value === false || value == null || value === "") {
+        element.removeAttribute("style");
+      } else {
+        element.setAttribute("style", String(value));
+      }
+    }
+
     #applyAttribute(element, attribute, value) {
+      if (attribute === "style") {
+        this.#applyStyle(element, value);
+        return;
+      }
+
       if (
         TemplateEngine.#PROPERTY_ATTRIBUTES.has(attribute)
       ) {
