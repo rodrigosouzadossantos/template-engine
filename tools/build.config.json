@@ -1,0 +1,10 @@
+{
+  "buildDir": "dist",
+  "srcDirs": ["demo", "examples", "src"],
+  "protectedTags": [
+    "data-table",
+    "code-box",
+    "html-box",
+    "counter-widget"
+  ]
+}

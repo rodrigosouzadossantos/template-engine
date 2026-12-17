@@ -1,5 +1,6 @@
 <template
   data-component="stat-card"
+  data-props="icon, label, value, trend, color"
   data-styles="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"
 >
   <style>
@@ -80,12 +81,12 @@
   <div class="card">
     <div
       class="icon-wrap"
-      :style="'background:' + color + '18'"
+      :style="{ background: color + '18' }"
     >
       <i
         class="icon fa-solid"
         :class="'fa-' + icon"
-        :style="'color:' + color"
+        :style="{ color }"
       ></i>
     </div>
 
@@ -102,7 +103,7 @@
 
       <span
         class="trend"
-        :class="Number(trend) >= 0 ? 'up' : 'down'"
+        :class="{ up: Number(trend) >= 0, down: Number(trend) < 0 }"
         data-if="trend !== null && trend !== undefined"
       >
         <i

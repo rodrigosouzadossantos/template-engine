@@ -1,4 +1,8 @@
-<template data-component="counter-widget">
+<template
+  data-component="counter-widget"
+  data-props="count"
+  data-script
+>
   <style>
     :host {
       display: block;
@@ -45,32 +49,4 @@
     <span class="count" data-spot="count"></span>
     <button type="button" @click="increment">+</button>
   </div>
-
-  <script data-script>
-    function onMount() {
-      const { count } = this.getProps();
- 
-      if (typeof count !== 'number') {
-        this.setProps({ count: 0 });
-      }
-    }
- 
-    function increment() {
-    console.log('increment')
-      const { count = 0 } = this.getProps();
-      const nextCount = Number(count) + 1;
- 
-      this.setProps({ count: nextCount });
-      this.emit('change', { count: nextCount });
-    }
- 
-    function decrement() {
-    console.log('decrement')
-      const { count = 0 } = this.getProps();
-      const nextCount = Number(count) - 1;
- 
-      this.setProps({ count: nextCount });
-      this.emit('change', { count: nextCount });
-    }
-  </script>
 </template>

@@ -150,17 +150,23 @@ function showToast(
     border:1px solid ${
       type === 'error'
         ? 'rgba(239,107,115,.35)'
-        : 'rgba(101,214,139,.35)'
+        : type === 'debug'
+          ? 'rgba(100,150,240,.35)'
+          : 'rgba(101,214,139,.35)'
     };
     background:${
       type === 'error'
         ? '#241216'
-        : '#102016'
+        : type === 'debug'
+          ? '#101424'
+          : '#102016'
     };
     color:${
       type === 'error'
         ? '#ef6b73'
-        : '#65d68b'
+        : type === 'debug'
+          ? '#6496f0'
+          : '#65d68b'
     };
     font:600 .75rem "Space Grotesk",sans-serif;
     box-shadow:0 10px 30px rgba(0,0,0,.25);
@@ -172,6 +178,61 @@ function showToast(
     toast.remove();
   }, 3000);
 }
+
+const originalLog = console.log;
+const originalDebug = console.debug;
+
+function formatArgs(args) {
+  return args
+    .map(arg => {
+      if (arg === null || arg === undefined) return String(arg);
+
+      if (arg instanceof Element) {
+        return `<${arg.tagName.toLowerCase()}${arg.id ? '#' + arg.id : ''}>`;
+      }
+
+      if (typeof arg === 'object') {
+        try {
+          return JSON.stringify(arg);
+        } catch (e) {
+          return `[Object: ${arg.constructor?.name || 'Unknown'}]`;
+        }
+      }
+
+      return String(arg);
+    })
+    .join(' ');
+}
+
+const originalConsole = {};
+[
+  'log', 'debug', 'info',
+  'warn', 'error', 'assert'
+].forEach(method => {
+  originalConsole[method] = console[method];
+
+  console[method] = function (...args) {
+    originalConsole[method].apply(console, args);
+
+    if (
+      typeof document === 'undefined'
+      || !document.getElementById('toasts')
+    ) return;
+
+    if (method === 'assert') {
+      const [assertion, ...restArgs] = args;
+      if (assertion) return;
+      args = ['Assertion failed:', ...restArgs];
+    }
+
+    let toastType = 'success';
+    if (method === 'error' || method === 'assert') toastType = 'error';
+    if (method === 'warn') toastType = 'error';
+    if (method === 'debug') toastType = 'debug';
+
+    showToast(formatArgs(args), toastType);
+  };
+});
 
 select.addEventListener(
   'change',
