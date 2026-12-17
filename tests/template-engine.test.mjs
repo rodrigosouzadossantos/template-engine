@@ -563,4 +563,178 @@ describe("TemplateEngine browser regressions", () => {
       fixtures.delete("err-demo.html");
     }
   });
+
+  it("reconciles keyed data-for nodes in place", async () => {
+    fixtures.set(
+      "keyed-demo.html",
+      `<template data-component="keyed-demo">
+        <ul>
+          <li data-for="(row, idx) in rows" data-key="row.id">
+            <span data-spot="row.label"></span>
+            <input type="text" :value="row.note">
+            <button
+              type="button"
+              @click="select(row.id, idx)">Pick</button>
+          </li>
+        </ul>
+        <script data-script>
+          function onMount() {
+            this.selected = null;
+          }
+          function select(id, index) {
+            this.selected = { id, index };
+          }
+        </script>
+      </template>`,
+    );
+
+    try {
+      await withPage("<keyed-demo></keyed-demo>", async (p) => {
+        await waitReady(p, "keyed-demo");
+
+        const res = await p.evaluate(async () => {
+          const el = document.querySelector("keyed-demo");
+          el.setProps({
+            rows: [
+              { id: "a", label: "A", note: "n1" },
+              { id: "b", label: "B", note: "n2" },
+              { id: "c", label: "C", note: "n3" },
+            ],
+          });
+          await Promise.resolve();
+
+          const sel =
+            "ul > li[data-template-engine-loop-item]";
+          const initial = [...el._shadow.querySelectorAll(sel)];
+          const nodeA = initial[0];
+          const nodeB = initial[1];
+          const nodeC = initial[2];
+
+          const inputB = nodeB.querySelector("input");
+          inputB.focus();
+          inputB.value = "draft";
+
+          el.setProps({
+            rows: [
+              { id: "d", label: "D", note: "n4" },
+              { id: "b", label: "B-next", note: "n2" },
+              { id: "a", label: "A", note: "n1" },
+            ],
+          });
+          await Promise.resolve();
+
+          const after = [...el._shadow.querySelectorAll(sel)];
+          const labels = after.map(
+            (li) => li.querySelector("span").textContent,
+          );
+          const keys = after.map((li) =>
+            li.getAttribute("data-template-engine-key"),
+          );
+
+          after[1].querySelector("button").click();
+
+          return {
+            labels,
+            keys,
+            sameB: after[1] === nodeB,
+            sameA: after[2] === nodeA,
+            removedC: !nodeC.isConnected,
+            inputVal: inputB.value,
+            keptFocus: el._shadow.activeElement === inputB,
+            selected: el.selected,
+          };
+        });
+
+        assert.deepEqual(res.labels, ["D", "B-next", "A"]);
+        assert.deepEqual(res.keys, ["d", "b", "a"]);
+        assert.equal(res.sameB, true);
+        assert.equal(res.sameA, true);
+        assert.equal(res.removedC, true);
+        assert.equal(res.inputVal, "draft");
+        assert.equal(res.keptFocus, true);
+        assert.deepEqual(res.selected, { id: "b", index: 1 });
+      });
+    } finally {
+      fixtures.delete("keyed-demo.html");
+    }
+  });
+
+  it("reuses nested keyed loops without dupes", async () => {
+    fixtures.set(
+      "nested-keyed-demo.html",
+      `<template data-component="nested-keyed-demo">
+        <div class="list">
+          <section
+            data-for="grp in groups"
+            data-key="grp.id">
+            <h4 data-spot="grp.id"></h4>
+            <span
+              class="tag"
+              data-for="tag in grp.tags"
+              data-key="tag"
+              data-spot="tag"></span>
+          </section>
+        </div>
+      </template>`,
+    );
+
+    try {
+      await withPage(
+        "<nested-keyed-demo></nested-keyed-demo>",
+        async (p) => {
+          await waitReady(p, "nested-keyed-demo");
+
+          const res = await p.evaluate(async () => {
+            const el = document.querySelector(
+              "nested-keyed-demo",
+            );
+            el.setProps({
+              groups: [
+                { id: "g1", tags: ["t1"] },
+                { id: "g2", tags: ["t2"] },
+              ],
+            });
+            await Promise.resolve();
+
+            const secSel =
+              "section[data-template-engine-loop-item]";
+            const firstG1 =
+              el._shadow.querySelectorAll(secSel)[0];
+
+            el.setProps({
+              groups: [
+                { id: "g2", tags: ["t2"] },
+                { id: "g1", tags: ["t1", "t3"] },
+              ],
+            });
+            await Promise.resolve();
+
+            const sections = [
+              ...el._shadow.querySelectorAll(secSel),
+            ];
+            const order = sections.map(
+              (s) => s.querySelector("h4").textContent,
+            );
+            const g1Tags = [
+              ...sections[1].querySelectorAll(
+                ".tag[data-template-engine-loop-item]",
+              ),
+            ].map((t) => t.textContent);
+
+            return {
+              order,
+              sameG1: sections[1] === firstG1,
+              g1Tags,
+            };
+          });
+
+          assert.deepEqual(res.order, ["g2", "g1"]);
+          assert.equal(res.sameG1, true);
+          assert.deepEqual(res.g1Tags, ["t1", "t3"]);
+        },
+      );
+    } finally {
+      fixtures.delete("nested-keyed-demo.html");
+    }
+  });
 });

@@ -1556,28 +1556,22 @@
       return methods;
     }
 
+    #createLoopDescriptor(element) {
+      return {
+        id: String(++this.#loopCounter),
+        element,
+        expression:
+          element.getAttribute("data-for")?.trim() || "",
+        keyExpression:
+          element.getAttribute("data-key")?.trim() || null,
+        parent: element.parentNode,
+        template: element.cloneNode(true),
+        nodesByKey: new Map(),
+      };
+    }
+
     #scanBindings(root, bindings) {
       const loopRoots = new Set();
-
-      this.#walk(
-        root,
-        NodeFilter.SHOW_ELEMENT,
-        (element) => {
-          if (!element.hasAttribute("data-for")) return;
-
-          bindings.loops.push({
-            id: String(++this.#loopCounter),
-            element,
-            expression:
-              element.getAttribute("data-for")?.trim() ||
-              "",
-            parent: element.parentNode,
-            template: element.cloneNode(true),
-          });
-
-          loopRoots.add(element);
-        },
-      );
 
       const isInsideLoop = (element) => {
         let parent = element?.parentElement;
@@ -1591,6 +1585,25 @@
 
         return false;
       };
+
+      this.#walk(
+        root,
+        NodeFilter.SHOW_ELEMENT,
+        (element) => {
+          if (
+            !element.hasAttribute("data-for") ||
+            isInsideLoop(element)
+          ) {
+            return;
+          }
+
+          bindings.loops.push(
+            this.#createLoopDescriptor(element),
+          );
+
+          loopRoots.add(element);
+        },
+      );
 
       this.#walk(
         root,
@@ -1753,6 +1766,17 @@
         state.refsCache = null;
       }
 
+      if (loop.keyExpression) {
+        this.#reconcileKeyedLoop(
+          loop,
+          parsed,
+          collection,
+          parentContext,
+          state,
+        );
+        return;
+      }
+
       if (loop.parent) {
         const elementsToRemove = [];
 
@@ -1817,32 +1841,153 @@
       );
     }
 
+    #reconcileKeyedLoop(
+      loop,
+      parsed,
+      collection,
+      parentContext,
+      state,
+    ) {
+      loop.element.style.display = "none";
+
+      if (!Array.isArray(collection)) {
+        for (const node of loop.nodesByKey.values()) {
+          node.remove();
+        }
+        loop.nodesByKey.clear();
+        return;
+      }
+
+      if (!loop.parent) return;
+
+      const root = loop.parent.getRootNode?.();
+      const activeEl = root?.activeElement;
+      const nextNodesByKey = new Map();
+      const orderedNodes = [];
+
+      collection.forEach((item, index) => {
+        const loopContext = {
+          [parsed.itemName]: item,
+          index,
+        };
+
+        if (parsed.indexName) {
+          loopContext[parsed.indexName] = index;
+        }
+
+        const itemContext = {
+          ...parentContext,
+          ...loopContext,
+        };
+
+        const rawKey = this.#eval(
+          loop.keyExpression,
+          itemContext,
+        );
+        let key =
+          rawKey == null
+            ? `__idx_${index}`
+            : String(rawKey);
+
+        if (nextNodesByKey.has(key)) {
+          key = `${key}__dup_${index}`;
+        }
+
+        let itemNode = loop.nodesByKey.get(key);
+
+        if (itemNode) {
+          loop.nodesByKey.delete(key);
+          itemNode.__templateEngineLoopContext = loopContext;
+          this.#renderNode(itemNode, itemContext, state);
+        } else {
+          itemNode = loop.template.cloneNode(true);
+          itemNode.removeAttribute("data-for");
+          itemNode.removeAttribute("data-key");
+          itemNode.removeAttribute(
+            "data-template-engine-loop",
+          );
+          itemNode.setAttribute(
+            "data-template-engine-loop-item",
+            loop.id,
+          );
+          itemNode.setAttribute(
+            "data-template-engine-key",
+            key,
+          );
+          itemNode.style.display = "";
+          itemNode.__templateEngineLoopContext = loopContext;
+
+          this.#renderNode(itemNode, itemContext, state);
+        }
+
+        nextNodesByKey.set(key, itemNode);
+        orderedNodes.push(itemNode);
+      });
+
+      for (const stale of loop.nodesByKey.values()) {
+        stale.remove();
+      }
+
+      let anchor = loop.element;
+
+      for (const itemNode of orderedNodes) {
+        if (anchor.nextSibling !== itemNode) {
+          loop.parent.insertBefore(
+            itemNode,
+            anchor.nextSibling,
+          );
+        }
+        anchor = itemNode;
+      }
+
+      if (
+        activeEl?.isConnected &&
+        root?.activeElement !== activeEl &&
+        typeof activeEl.focus === "function"
+      ) {
+        activeEl.focus({ preventScroll: true });
+      }
+
+      loop.nodesByKey = nextNodesByKey;
+    }
+
     #renderNode(node, context, state = null) {
       if (!node || node.nodeType !== Node.ELEMENT_NODE) {
         return;
       }
 
-      const nestedLoops = [];
-      this.#walk(
-        node,
-        NodeFilter.SHOW_ELEMENT,
-        (element) => {
-          if (
-            element !== node &&
-            element.hasAttribute("data-for")
-          ) {
-            nestedLoops.push({
-              id: String(++this.#loopCounter),
-              element,
-              expression:
-                element.getAttribute("data-for")?.trim() ||
-                "",
-              parent: element.parentNode,
-              template: element.cloneNode(true),
-            });
-          }
-        },
-      );
+      let nestedLoops = node.__templateEngineNestedLoops;
+
+      if (!nestedLoops) {
+        nestedLoops = [];
+        const nestedRoots = new Set();
+
+        this.#walk(
+          node,
+          NodeFilter.SHOW_ELEMENT,
+          (element) => {
+            if (
+              element === node ||
+              !element.hasAttribute("data-for")
+            ) {
+              return;
+            }
+
+            let parent = element.parentElement;
+            while (parent && parent !== node) {
+              if (nestedRoots.has(parent)) return;
+              parent = parent.parentElement;
+            }
+
+            nestedRoots.add(element);
+            nestedLoops.push(
+              this.#createLoopDescriptor(element),
+            );
+          },
+        );
+
+        node.__templateEngineNestedLoops = nestedLoops;
+      }
 
       for (const loop of nestedLoops) {
         this.#renderLoop(loop, context, state);

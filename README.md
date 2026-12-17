@@ -116,7 +116,10 @@ are present, their methods are merged.
 - `data-if="expr"`: Toggles element visibility (`display: none`).
 - `data-for="item in items"` / `data-for="(item, idx) in items"`:
   Renders scoped loop items per loop instance; nested loops retain
-  outer loop variables in event handlers.
+  outer loop variables in event handlers. Pair with
+  `data-key="expr"` to reconcile DOM nodes in place by key,
+  preserving element identity, child state, and input focus across
+  reorders and updates.
 - `:attr="expr"` / `:class="expr"`: Binds dynamic attributes and DOM
   properties (`value`, `checked`, `disabled`, etc.). `:class`
   preserves static classes even inside loops, and `:value` skips
