@@ -18,7 +18,8 @@
     "build": "rollup -c",
     "clean": "node clean.js",
     "postinstall": "npx sort-package-json",
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "test": "node --test ../tests/template-engine.test.mjs"
   },
   "devDependencies": {
     "@rollup/plugin-node-resolve": "^16.0.3",

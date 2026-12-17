@@ -1,0 +1,566 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  chromium,
+} from "../tools/node_modules/playwright/index.mjs";
+
+const __dirname = path.dirname(
+  fileURLToPath(import.meta.url),
+);
+const rootDir = path.resolve(__dirname, "..");
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+};
+
+const ASSET_DIRS = ["examples", "src", "demo"];
+
+async function loadStaticAssets() {
+  const { readdir } = await import("node:fs/promises");
+  const assets = new Map();
+
+  for (const dir of ASSET_DIRS) {
+    const dirPath = path.join(rootDir, dir);
+    const entries = await readdir(dirPath, {
+      withFileTypes: true,
+    });
+
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const fullPath = path.join(dirPath, entry.name);
+      const data = await readFile(fullPath);
+      assets.set(`${dir}/${entry.name}`, data);
+      assets.set(entry.name, data);
+    }
+  }
+
+  return assets;
+}
+
+function buildShellPage(bodyHtml) {
+  return [
+    "<!doctype html>",
+    "<html>",
+    "<head>",
+    '  <meta charset="utf-8">',
+    '  <script src="/template-engine.js"></script>',
+    "</head>",
+    "<body>",
+    bodyHtml,
+    "</body>",
+    "</html>",
+  ].join("\n");
+}
+
+function resolveChromiumPath() {
+  const override =
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  if (override) return override;
+
+  if (existsSync(chromium.executablePath())) {
+    return undefined;
+  }
+
+  const candidates = [
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/google-chrome",
+  ];
+  return candidates.find((p) => existsSync(p));
+}
+
+describe("TemplateEngine browser regressions", () => {
+  let server;
+  let baseUrl;
+  let browser;
+  const fixtures = new Map();
+
+  before(async () => {
+    const assets = await loadStaticAssets();
+
+    server = createServer((req, res) => {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      const key = url.pathname.replace(/^\/+/, "");
+      const body = fixtures.get(key) ?? assets.get(key);
+
+      if (!body) {
+        res.writeHead(404, {
+          "Content-Type": "text/plain; charset=utf-8",
+        });
+        res.end("Not found");
+        return;
+      }
+
+      const ext = path.extname(key).toLowerCase();
+      const mime =
+        MIME_TYPES[ext] || "application/octet-stream";
+      res.writeHead(200, { "Content-Type": mime });
+      res.end(body);
+    });
+
+    await new Promise((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+
+    const address = server.address();
+    baseUrl = `http://127.0.0.1:${address.port}`;
+    browser = await chromium.launch({
+      headless: true,
+      executablePath: resolveChromiumPath(),
+    });
+  });
+
+  after(async () => {
+    await browser?.close();
+    await new Promise((resolve) => server?.close(resolve));
+  });
+
+  async function withPage(html, fn) {
+    fixtures.set("test-page.html", buildShellPage(html));
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", (err) => errors.push(err));
+
+    try {
+      await page.goto(`${baseUrl}/test-page.html`);
+      await fn(page);
+      const errMsg = errors.map((e) => e.message).join("; ");
+      assert.equal(
+        errors.length,
+        0,
+        `Unexpected page errors: ${errMsg}`,
+      );
+    } finally {
+      fixtures.delete("test-page.html");
+      await page.close();
+    }
+  }
+
+  async function waitReady(page, selector) {
+    await page.waitForFunction((sel) => {
+      const el = document.querySelector(sel);
+      if (!el?._shadow) return false;
+      return el.style.visibility !== "hidden";
+    }, selector);
+  }
+
+  it("renders counter-widget and emits change", async () => {
+    await withPage(
+      "<counter-widget></counter-widget>",
+      async (p) => {
+      await waitReady(p, "counter-widget");
+
+      const result = await p.evaluate(async () => {
+        const el = document.querySelector("counter-widget");
+        const events = [];
+        el.addEventListener("change", (ev) => {
+          events.push(ev.detail);
+        });
+
+        const span = el._shadow.querySelector(".count");
+        const initial = span.textContent;
+        const buttons = el._shadow.querySelectorAll("button");
+
+        buttons[1].click();
+        await Promise.resolve();
+        const afterInc = span.textContent;
+
+        buttons[0].click();
+        await Promise.resolve();
+        const afterDec = span.textContent;
+
+        return { initial, afterInc, afterDec, events };
+      });
+
+      assert.equal(result.initial, "0");
+      assert.equal(result.afterInc, "1");
+      assert.equal(result.afterDec, "0");
+      assert.deepEqual(result.events, [
+        { count: 1 },
+        { count: 0 },
+      ]);
+    });
+  });
+
+  it("adds and removes items in todo-list", async () => {
+    await withPage("<todo-list></todo-list>", async (p) => {
+      await waitReady(p, "todo-list");
+
+      const counts = await p.evaluate(async () => {
+        const el = document.querySelector("todo-list");
+        const itemSel =
+          "ul > li[data-template-engine-loop-item]";
+        const before =
+          el._shadow.querySelectorAll(itemSel).length;
+
+        el.refs.input.value = "Ship Playwright tests";
+        el._shadow.querySelector(".form button").click();
+        await Promise.resolve();
+
+        const afterAdd =
+          el._shadow.querySelectorAll(itemSel).length;
+        const inputVal = el.refs.input.value;
+
+        el._shadow
+          .querySelector(`${itemSel} button`)
+          .click();
+        await Promise.resolve();
+
+        const afterRemove =
+          el._shadow.querySelectorAll(itemSel).length;
+
+        return { before, afterAdd, inputVal, afterRemove };
+      });
+
+      assert.equal(counts.before, 2);
+      assert.equal(counts.afterAdd, 3);
+      assert.equal(counts.inputVal, "");
+      assert.equal(counts.afterRemove, 2);
+    });
+  });
+
+  it("parses code-box regex literal and highlights", async () => {
+    const html = "<code-box>const x = 1; greet();</code-box>";
+    await withPage(html, async (p) => {
+      await waitReady(p, "code-box");
+
+      const highlighted = await p.evaluate(() => {
+        const el = document.querySelector("code-box");
+        const out = el.refs.output;
+        return {
+          kw: out.querySelector(".kw")?.textContent,
+          fn: out.querySelector(".fn")?.textContent,
+        };
+      });
+
+      assert.equal(highlighted.kw, "const");
+      assert.equal(highlighted.fn, "greet");
+    });
+  });
+
+  it("batches rapid setProps into one microtask", async () => {
+    fixtures.set(
+      "batch-demo.html",
+      `<template data-component="batch-demo">
+        <span data-spot="count">0</span>
+        <script data-script>
+          function onMount() {
+            this._updates = [];
+          }
+          function onUpdate(nextProps, prevProps) {
+            this._updates.push({ nextProps, prevProps });
+          }
+        </script>
+      </template>`,
+    );
+
+    try {
+      await withPage(
+        '<batch-demo count="0"></batch-demo>',
+        async (p) => {
+          await waitReady(p, "batch-demo");
+
+          const res = await p.evaluate(async () => {
+            const el = document.querySelector("batch-demo");
+            el.setProps({ count: 1 });
+            el.setProps({ count: 2 });
+            el.setProps({ count: 3 });
+
+            const syncProp = el.getProps().count;
+            const syncDom =
+              el._shadow.querySelector("span").textContent;
+
+            await Promise.resolve();
+
+            const asyncDom =
+              el._shadow.querySelector("span").textContent;
+            return {
+              syncProp,
+              syncDom,
+              asyncDom,
+              updates: el._updates,
+            };
+          });
+
+          assert.equal(res.syncProp, 3);
+          assert.equal(res.syncDom, "0");
+          assert.equal(res.asyncDom, "3");
+          assert.equal(res.updates.length, 1);
+          assert.deepEqual(res.updates[0].nextProps, {
+            count: 3,
+          });
+          assert.deepEqual(res.updates[0].prevProps, {
+            count: 0,
+          });
+        },
+      );
+    } finally {
+      fixtures.delete("batch-demo.html");
+    }
+  });
+
+  it("merges scripts and runs async methods", async () => {
+    fixtures.set(
+      "async-demo.html",
+      `<template data-component="async-demo" data-script>
+        <span data-spot="label">init</span>
+        <script data-script>
+          function syncTag() {
+            return "sync-ok";
+          }
+        </script>
+      </template>`,
+    );
+    fixtures.set(
+      "async-demo.js",
+      `async function loadLabel() {
+        // { brace inside comment }
+        const raw = "{ brace in string }";
+        await Promise.resolve(raw);
+        this.setProps({ label: this.syncTag() + "-async" });
+      }`,
+    );
+
+    try {
+      await withPage("<async-demo></async-demo>", async (p) => {
+        await waitReady(p, "async-demo");
+
+        const text = await p.evaluate(async () => {
+          const el = document.querySelector("async-demo");
+          await el.loadLabel();
+          await Promise.resolve();
+          return el._shadow.querySelector("span").textContent;
+        });
+
+        assert.equal(text, "sync-ok-async");
+      });
+    } finally {
+      fixtures.delete("async-demo.html");
+      fixtures.delete("async-demo.js");
+    }
+  });
+
+  it("isolates sibling loops and keeps :class", async () => {
+    fixtures.set(
+      "loop-demo.html",
+      `<template data-component="loop-demo">
+        <div class="box">
+          <span class="a" data-for="x in left" data-spot="x"></span>
+          <span class="b" data-for="y in right" data-spot="y"></span>
+        </div>
+        <div class="groups">
+          <div data-for="grp in groups">
+            <button
+              type="button"
+              class="pill"
+              data-for="tag in grp.tags"
+              :class="tag.on ? 'active' : 'idle'"
+              @click="pick(grp.name, tag.name)"
+              data-spot="tag.name"></button>
+          </div>
+        </div>
+        <script data-script>
+          function onMount() {
+            this.picked = null;
+          }
+          function pick(groupName, tagName) {
+            this.picked = groupName + ":" + tagName;
+          }
+        </script>
+      </template>`,
+    );
+
+    try {
+      await withPage("<loop-demo></loop-demo>", async (p) => {
+        await waitReady(p, "loop-demo");
+
+        const res = await p.evaluate(async () => {
+          const el = document.querySelector("loop-demo");
+          el.setProps({
+            left: ["L1", "L2"],
+            right: ["R1"],
+            groups: [
+              {
+                name: "g1",
+                tags: [{ name: "t1", on: true }],
+              },
+            ],
+          });
+          await Promise.resolve();
+
+          el.setProps({ left: ["L3"] });
+          await Promise.resolve();
+
+          const itemAttr = "[data-template-engine-loop-item]";
+          const left = [
+            ...el._shadow.querySelectorAll(`.a${itemAttr}`),
+          ].map((n) => n.textContent);
+          const right = [
+            ...el._shadow.querySelectorAll(`.b${itemAttr}`),
+          ].map((n) => n.textContent);
+
+          const pill = el._shadow.querySelector(
+            `.pill${itemAttr}`,
+          );
+          const classes = pill.className;
+          pill.click();
+
+          return {
+            left,
+            right,
+            classes,
+            picked: el.picked,
+          };
+        });
+
+        assert.deepEqual(res.left, ["L3"]);
+        assert.deepEqual(res.right, ["R1"]);
+        assert.equal(res.classes, "pill active");
+        assert.equal(res.picked, "g1:t1");
+      });
+    } finally {
+      fixtures.delete("loop-demo.html");
+    }
+  });
+
+  it("preserves focused input :value in Shadow DOM", async () => {
+    fixtures.set(
+      "focus-demo.html",
+      `<template data-component="focus-demo">
+        <input data-ref="field" type="text" :value="val">
+      </template>`,
+    );
+
+    try {
+      await withPage(
+        '<focus-demo val="initial"></focus-demo>',
+        async (p) => {
+          await waitReady(p, "focus-demo");
+
+          const res = await p.evaluate(async () => {
+            const el = document.querySelector("focus-demo");
+            const input = el.refs.field;
+            input.focus();
+            input.value = "editing";
+
+            el.setProps({ val: "external" });
+            await Promise.resolve();
+            const whileFocused = input.value;
+
+            input.blur();
+            el.setProps({ val: "synced" });
+            await Promise.resolve();
+            const afterBlur = input.value;
+
+            return { whileFocused, afterBlur };
+          });
+
+          assert.equal(res.whileFocused, "editing");
+          assert.equal(res.afterBlur, "synced");
+        },
+      );
+    } finally {
+      fixtures.delete("focus-demo.html");
+    }
+  });
+
+  it("remounts cleanly after DOM move", async () => {
+    fixtures.set(
+      "move-demo.html",
+      `<template data-component="move-demo">
+        <span data-spot="label">start</span>
+        <script data-script>
+          function onMount() {
+            this.mounts = (this.mounts || 0) + 1;
+          }
+          function onDestroy() {
+            this.destroys = (this.destroys || 0) + 1;
+          }
+        </script>
+      </template>`,
+    );
+
+    const host =
+      '<div id="a"><move-demo label="one"></move-demo></div>' +
+      '<div id="b"></div>';
+
+    try {
+      await withPage(host, async (p) => {
+        await waitReady(p, "move-demo");
+
+        const res = await p.evaluate(async () => {
+          const el = document.querySelector("move-demo");
+          const first = {
+            mounts: el.mounts,
+            destroys: el.destroys || 0,
+          };
+
+          document.getElementById("b").appendChild(el);
+          await new Promise((r) => setTimeout(r, 50));
+
+          el.setProps({ label: "moved" });
+          await Promise.resolve();
+
+          return {
+            first,
+            mounts: el.mounts,
+            destroys: el.destroys,
+            text: el._shadow.querySelector("span").textContent,
+          };
+        });
+
+        assert.deepEqual(res.first, { mounts: 1, destroys: 0 });
+        assert.equal(res.destroys, 1);
+        assert.equal(res.mounts, 2);
+        assert.equal(res.text, "moved");
+      });
+    } finally {
+      fixtures.delete("move-demo.html");
+    }
+  });
+
+  it("warns on expression error without crashing", async () => {
+    fixtures.set(
+      "err-demo.html",
+      `<template data-component="err-demo">
+        <span data-spot="missing.deep.prop">fallback</span>
+      </template>`,
+    );
+
+    try {
+      await withPage("<err-demo></err-demo>", async (p) => {
+        const warnings = [];
+        p.on("console", (msg) => {
+          if (msg.type() === "warning") {
+            warnings.push(msg.text());
+          }
+        });
+
+        await waitReady(p, "err-demo");
+
+        const text = await p.evaluate(() => {
+          const el = document.querySelector("err-demo");
+          return el._shadow.querySelector("span").textContent;
+        });
+
+        assert.equal(text, "");
+        assert.ok(
+          warnings.some((w) =>
+            w.includes("TemplateEngineExpressionError"),
+          ),
+          `Expected expression warning, got: ${warnings.join(", ")}`,
+        );
+      });
+    } finally {
+      fixtures.delete("err-demo.html");
+    }
+  });
+});

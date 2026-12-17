@@ -959,6 +959,13 @@
           const name = attribute.name;
           const value = attribute.value;
 
+          if (
+            name === "style" &&
+            value.trim() === "visibility: hidden;"
+          ) {
+            continue;
+          }
+
           try {
             state.props[name] = JSON.parse(value);
           } catch {
@@ -1841,14 +1848,20 @@
         this.#renderLoop(loop, context, state);
       }
 
-      const isInsideNestedLoop = (element) => {
-        let parent = element?.parentElement;
+      const isNestedLoopNode = (element) => {
+        if (element === node) return false;
+        let current = element;
 
-        while (parent && parent !== node) {
-          if (parent.hasAttribute("data-for")) {
+        while (current && current !== node) {
+          if (
+            current.hasAttribute("data-for") ||
+            current.hasAttribute(
+              "data-template-engine-loop-item",
+            )
+          ) {
             return true;
           }
-          parent = parent.parentElement;
+          current = current.parentElement;
         }
 
         return false;
@@ -1858,7 +1871,7 @@
         node,
         NodeFilter.SHOW_ELEMENT,
         (element) => {
-          if (isInsideNestedLoop(element)) {
+          if (isNestedLoopNode(element)) {
             return;
           }
 
