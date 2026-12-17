@@ -124,12 +124,12 @@ li button {
         data-ref="input"
         type="text"
         placeholder="Add a task..."
-        @keydown="handleKeydown(event)"
+        @keydown.enter="add"
       >
       <button type="button" @click="add">Add</button>
     </div>
 
-    <ul>
+    <ul data-if="items && items.length > 0">
       <li
         data-for="(item, index) in items"
         data-key="item.id ?? item.text"
@@ -153,7 +153,7 @@ li button {
 
     <div
       class="empty"
-      data-if="!items || items.length === 0"
+      data-else
     >
       No tasks yet.
     </div>
@@ -197,12 +197,6 @@ li button {
 
       input.value = '';
       input.focus();
-    }
-
-    function handleKeydown(event) {
-      if (event.key === 'Enter') {
-        this.add();
-      }
     }
 
     function toggle(index) {

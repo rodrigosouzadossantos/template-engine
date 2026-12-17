@@ -213,7 +213,12 @@ describe("TemplateEngine browser regressions", () => {
         const secondNode = initialItems[1];
 
         el.refs.input.value = "Ship Playwright tests";
-        el._shadow.querySelector(".form button").click();
+        el.refs.input.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            bubbles: true,
+          }),
+        );
         await Promise.resolve();
 
         const afterAdd =
@@ -229,12 +234,28 @@ describe("TemplateEngine browser regressions", () => {
         const afterRemove = remaining.length;
         const reusedSecond = remaining[0] === secondNode;
 
+        while (el._shadow.querySelector(`${itemSel} button`)) {
+          el._shadow
+            .querySelector(`${itemSel} button`)
+            .click();
+          await Promise.resolve();
+        }
+
+        const hasUlEmpty = Boolean(
+          el._shadow.querySelector("ul"),
+        );
+        const hasEmptyEl = Boolean(
+          el._shadow.querySelector(".empty"),
+        );
+
         return {
           before,
           afterAdd,
           inputVal,
           afterRemove,
           reusedSecond,
+          hasUlEmpty,
+          hasEmptyEl,
         };
       });
 
@@ -243,6 +264,8 @@ describe("TemplateEngine browser regressions", () => {
       assert.equal(counts.inputVal, "");
       assert.equal(counts.afterRemove, 2);
       assert.equal(counts.reusedSecond, true);
+      assert.equal(counts.hasUlEmpty, false);
+      assert.equal(counts.hasEmptyEl, true);
     });
   });
 
@@ -980,4 +1003,255 @@ describe("TemplateEngine browser regressions", () => {
       fixtures.delete("esm-demo.html");
     }
   });
+
+  it(
+    "mounts data-if/else-if/else and toggles data-show",
+    async () => {
+    fixtures.set(
+      "cond-demo.html",
+      `<template data-component="cond-demo">
+        <div class="branch-a" data-if="mode === 'a'">
+          <span data-spot="label"></span>
+        </div>
+        <div class="branch-b" data-else-if="mode === 'b'">
+          B
+        </div>
+        <div class="branch-else" data-else>Else</div>
+        <p class="shown" data-show="visible">Visible</p>
+      </template>`,
+    );
+
+    try {
+      await withPage(
+        '<cond-demo mode="a" label="v1"></cond-demo>',
+        async (p) => {
+          await waitReady(p, "cond-demo");
+
+          const res = await p.evaluate(async () => {
+            const el = document.querySelector("cond-demo");
+            el.setProps({ visible: false });
+            await Promise.resolve();
+
+            const q = (s) => el._shadow.querySelector(s);
+            const firstA = q(".branch-a");
+            el.setProps({ label: "v2" });
+            await Promise.resolve();
+            const patchedA = q(".branch-a");
+            const textA = patchedA.querySelector("span").textContent;
+
+            el.setProps({ mode: "b", visible: true });
+            await Promise.resolve();
+            const stateB = {
+              hasA: Boolean(q(".branch-a")),
+              hasB: Boolean(q(".branch-b")),
+              hasElse: Boolean(q(".branch-else")),
+              shownDisplay: q(".shown").style.display,
+            };
+
+            el.setProps({ mode: "other" });
+            await Promise.resolve();
+            const stateElse = {
+              hasA: Boolean(q(".branch-a")),
+              hasB: Boolean(q(".branch-b")),
+              hasElse: Boolean(q(".branch-else")),
+            };
+
+            return {
+              reusedA: firstA === patchedA,
+              textA,
+              stateB,
+              stateElse,
+            };
+          });
+
+          assert.equal(res.reusedA, true);
+          assert.equal(res.textA, "v2");
+          assert.deepEqual(res.stateB, {
+            hasA: false,
+            hasB: true,
+            hasElse: false,
+            shownDisplay: "",
+          });
+          assert.deepEqual(res.stateElse, {
+            hasA: false,
+            hasB: false,
+            hasElse: true,
+          });
+        },
+      );
+    } finally {
+      fixtures.delete("cond-demo.html");
+    }
+  });
+
+  it(
+    "applies @event modifiers (prevent, stop, self, once, keys)",
+    async () => {
+    fixtures.set(
+      "mod-demo.html",
+      `<template data-component="mod-demo">
+        <div class="outer" @click.self="onOuterSelf">
+          <button
+            type="button"
+            class="child"
+            @click.stop.once="onChildOnce">Hit</button>
+        </div>
+        <form @submit.prevent="onSubmit">
+          <button type="submit" class="sub">Go</button>
+        </form>
+        <input
+          type="text"
+          class="keys"
+          @keydown.enter="onEnter"
+          @keydown.escape="onEscape">
+        <script data-script>
+          function onMount() {
+            this.log = [];
+          }
+          function onOuterSelf() {
+            this.log.push("self");
+          }
+          function onChildOnce() {
+            this.log.push("once");
+          }
+          function onSubmit() {
+            this.log.push("submit");
+          }
+          function onEnter() {
+            this.log.push("enter");
+          }
+          function onEscape() {
+            this.log.push("escape");
+          }
+        </script>
+      </template>`,
+    );
+
+    try {
+      await withPage("<mod-demo></mod-demo>", async (p) => {
+        await waitReady(p, "mod-demo");
+
+        const res = await p.evaluate(() => {
+          const el = document.querySelector("mod-demo");
+          let hostClicks = 0;
+          el.addEventListener("click", () => {
+            hostClicks++;
+          });
+
+          const q = (s) => el._shadow.querySelector(s);
+          q(".child").click();
+          q(".child").click();
+          q(".outer").click();
+
+          const subEv = new Event("submit", {
+            bubbles: true,
+            cancelable: true,
+          });
+          q("form").dispatchEvent(subEv);
+
+          const inp = q(".keys");
+          inp.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "a",
+              bubbles: true,
+            }),
+          );
+          inp.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Enter",
+              bubbles: true,
+            }),
+          );
+          inp.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Escape",
+              bubbles: true,
+            }),
+          );
+
+          return {
+            log: el.log,
+            hostClicks,
+            prevented: subEv.defaultPrevented,
+          };
+        });
+
+        assert.deepEqual(res.log, [
+          "once",
+          "self",
+          "submit",
+          "enter",
+          "escape",
+        ]);
+        assert.equal(res.hostClicks, 2);
+        assert.equal(res.prevented, true);
+      });
+    } finally {
+      fixtures.delete("mod-demo.html");
+    }
+  });
+
+  it(
+    "renders app-drawer nested data-if inside data-for cleanly",
+    async () => {
+      const pixel =
+        "data:image/gif;base64," +
+        "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+      const html = `<app-drawer avatar="${pixel}"></app-drawer>`;
+
+      await withPage(html, async (p) => {
+        const warnings = [];
+        p.on("console", (msg) => {
+          if (msg.type() === "warning") {
+            warnings.push(msg.text());
+          }
+        });
+
+        await waitReady(p, "app-drawer");
+
+        const res = await p.evaluate(async () => {
+          const el = document.querySelector("app-drawer");
+          const itemSel =
+            "li.nav-item[data-template-engine-loop-item]";
+          const initialCount =
+            el._shadow.querySelectorAll(itemSel).length;
+
+          el.setProps({
+            items: [
+              {
+                label: "Home",
+                icon: "fa-solid fa-house",
+                badge: 3,
+              },
+              {
+                label: "Docs",
+                icon: "fa-solid fa-book",
+              },
+            ],
+          });
+          await Promise.resolve();
+
+          const rows = [
+            ...el._shadow.querySelectorAll(itemSel),
+          ];
+          return {
+            initialCount,
+            count: rows.length,
+            firstBadge:
+              rows[0].querySelector(".badge")?.textContent ||
+              null,
+            secondBadge: Boolean(
+              rows[1].querySelector(".badge"),
+            ),
+          };
+        });
+
+        assert.equal(res.initialCount, 6);
+        assert.equal(res.count, 2);
+        assert.equal(res.firstBadge, "3");
+        assert.equal(res.secondBadge, false);
+        assert.equal(warnings.length, 0);
+      });
+    },
+  );
 });

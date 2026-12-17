@@ -97,6 +97,18 @@
       "??",
     ];
 
+    static #KEY_MODIFIERS = Object.freeze({
+      enter: "Enter",
+      escape: "Escape",
+      esc: "Escape",
+      tab: "Tab",
+      space: " ",
+      up: "ArrowUp",
+      down: "ArrowDown",
+      left: "ArrowLeft",
+      right: "ArrowRight",
+    });
+
     #registry = new Map();
     #loadingTrack = new Set();
     #waitingComponents = new Map();
@@ -143,6 +155,7 @@
           spots: [],
           texts: [],
           attrs: [],
+          shows: [],
           conds: [],
           loops: [],
         },
@@ -726,7 +739,10 @@
         (element) => {
           for (const attribute of element.attributes) {
             if (attribute.name.startsWith("@")) {
-              eventTypes.add(attribute.name.slice(1));
+              const base = attribute.name
+                .slice(1)
+                .split(".")[0];
+              if (base) eventTypes.add(base);
             }
           }
         },
@@ -968,6 +984,8 @@
         this.#scanBindings(container, state.bindings);
 
         for (const eventType of eventTypes) {
+          const prefix = `@${eventType}`;
+
           state.shadow.addEventListener(
             eventType,
             (event) => {
@@ -975,19 +993,42 @@
 
               while (target && target !== state.shadow) {
                 if (target.nodeType === Node.ELEMENT_NODE) {
-                  const expression = target.getAttribute(
-                    `@${eventType}`,
-                  );
+                  let handled = false;
 
-                  if (expression) {
-                    this.#handleEvent(
-                      component,
-                      expression.trim(),
-                      event,
-                      target,
-                    );
-                    return;
+                  for (const attr of Array.from(
+                    target.attributes,
+                  )) {
+                    if (
+                      attr.name !== prefix &&
+                      !attr.name.startsWith(`${prefix}.`)
+                    ) {
+                      continue;
+                    }
+
+                    const mods = attr.name
+                      .slice(1)
+                      .split(".")
+                      .slice(1);
+
+                    if (
+                      this.#runEventModifiers(
+                        event,
+                        target,
+                        attr.name,
+                        mods,
+                      )
+                    ) {
+                      handled = true;
+                      this.#handleEvent(
+                        component,
+                        attr.value.trim(),
+                        event,
+                        target,
+                      );
+                    }
                   }
+
+                  if (handled) return;
                 }
                 target = target.parentElement;
               }
@@ -1659,7 +1700,172 @@
       };
     }
 
+    #extractCondChains(root, skipSet) {
+      const ifElements = [];
+      const claimed = new Set();
+
+      const hasAncestorIn = (element, set) => {
+        let parent = element?.parentElement;
+        while (parent && parent !== root) {
+          if (set.has(parent)) return true;
+          parent = parent.parentElement;
+        }
+        return false;
+      };
+
+      const hasLoopAncestor = (element) => {
+        let parent = element?.parentElement;
+        while (parent && parent !== root) {
+          if (parent.hasAttribute("data-for")) return true;
+          parent = parent.parentElement;
+        }
+        return false;
+      };
+
+      this.#walk(
+        root,
+        NodeFilter.SHOW_ELEMENT,
+        (element) => {
+          if (
+            element === root ||
+            element.hasAttribute("data-for") ||
+            skipSet.has(element) ||
+            hasLoopAncestor(element) ||
+            hasAncestorIn(element, skipSet) ||
+            hasAncestorIn(element, claimed)
+          ) {
+            return;
+          }
+
+          if (element.hasAttribute("data-if")) {
+            ifElements.push(element);
+            claimed.add(element);
+
+            let sib = element.nextElementSibling;
+            while (sib) {
+              if (sib.hasAttribute("data-else-if")) {
+                claimed.add(sib);
+                sib = sib.nextElementSibling;
+              } else if (sib.hasAttribute("data-else")) {
+                claimed.add(sib);
+                break;
+              } else {
+                break;
+              }
+            }
+          }
+        },
+      );
+
+      const chains = [];
+
+      for (const ifEl of ifElements) {
+        const parent = ifEl.parentNode;
+        if (!parent) continue;
+
+        const anchor = document.createComment("te-if");
+        parent.insertBefore(anchor, ifEl);
+
+        const group = [ifEl];
+        let sib = ifEl.nextElementSibling;
+
+        while (sib) {
+          if (sib.hasAttribute("data-else-if")) {
+            group.push(sib);
+            sib = sib.nextElementSibling;
+          } else if (sib.hasAttribute("data-else")) {
+            group.push(sib);
+            break;
+          } else {
+            break;
+          }
+        }
+
+        const branches = group.map((el) => {
+          let type = "if";
+          let expression = "";
+
+          if (el.hasAttribute("data-if")) {
+            expression =
+              el.getAttribute("data-if")?.trim() || "";
+          } else if (el.hasAttribute("data-else-if")) {
+            type = "else-if";
+            expression =
+              el.getAttribute("data-else-if")?.trim() || "";
+          } else {
+            type = "else";
+          }
+
+          const clone = el.cloneNode(true);
+          clone.removeAttribute("data-if");
+          clone.removeAttribute("data-else-if");
+          clone.removeAttribute("data-else");
+          el.remove();
+
+          return { type, expression, template: clone };
+        });
+
+        chains.push({
+          anchor,
+          branches,
+          activeIndex: -1,
+          activeNode: null,
+        });
+      }
+
+      return chains;
+    }
+
+    #renderCondChain(chain, context, state = null) {
+      let nextIndex = -1;
+
+      for (let i = 0; i < chain.branches.length; i++) {
+        const branch = chain.branches[i];
+        if (
+          branch.type === "else" ||
+          this.#eval(branch.expression, context)
+        ) {
+          nextIndex = i;
+          break;
+        }
+      }
+
+      if (nextIndex === chain.activeIndex) {
+        if (chain.activeNode) {
+          this.#renderNode(chain.activeNode, context, state);
+        }
+        return;
+      }
+
+      if (chain.activeNode) {
+        chain.activeNode.remove();
+        chain.activeNode = null;
+      }
+
+      if (state) {
+        state.refsCache = null;
+      }
+
+      chain.activeIndex = nextIndex;
+
+      if (nextIndex < 0 || !chain.anchor.parentNode) return;
+
+      const node =
+        chain.branches[nextIndex].template.cloneNode(true);
+      chain.anchor.parentNode.insertBefore(
+        node,
+        chain.anchor.nextSibling,
+      );
+      chain.activeNode = node;
+      this.#renderNode(node, context, state);
+    }
+
     #scanBindings(root, bindings) {
+      bindings.conds = this.#extractCondChains(
+        root,
+        new Set(),
+      );
+
       const loopRoots = new Set();
 
       const isInsideLoop = (element) => {
@@ -1754,11 +1960,11 @@
             }
           }
 
-          if (element.hasAttribute("data-if")) {
-            bindings.conds.push({
+          if (element.hasAttribute("data-show")) {
+            bindings.shows.push({
               element,
               expression:
-                element.getAttribute("data-if")?.trim() ||
+                element.getAttribute("data-show")?.trim() ||
                 "",
             });
           }
@@ -1819,13 +2025,17 @@
         );
       }
 
-      for (const binding of bindings.conds) {
+      for (const binding of bindings.shows) {
         const visible = Boolean(
           this.#eval(binding.expression, context),
         );
         binding.element.style.display = visible
           ? ""
           : "none";
+      }
+
+      for (const chain of bindings.conds) {
+        this.#renderCondChain(chain, context, state);
       }
 
       for (const loop of bindings.loops) {
@@ -2045,6 +2255,16 @@
         return;
       }
 
+      let nestedConds = node.__templateEngineNestedConds;
+
+      if (!nestedConds) {
+        nestedConds = this.#extractCondChains(
+          node,
+          new Set(),
+        );
+        node.__templateEngineNestedConds = nestedConds;
+      }
+
       let nestedLoops = node.__templateEngineNestedLoops;
 
       if (!nestedLoops) {
@@ -2078,16 +2298,25 @@
         node.__templateEngineNestedLoops = nestedLoops;
       }
 
+      for (const chain of nestedConds) {
+        this.#renderCondChain(chain, context, state);
+      }
+
       for (const loop of nestedLoops) {
         this.#renderLoop(loop, context, state);
       }
 
-      const isNestedLoopNode = (element) => {
+      const activeCondNodes = new Set(
+        nestedConds.map((c) => c.activeNode).filter(Boolean),
+      );
+
+      const isNestedSubtreeNode = (element) => {
         if (element === node) return false;
         let current = element;
 
         while (current && current !== node) {
           if (
+            activeCondNodes.has(current) ||
             current.hasAttribute("data-for") ||
             current.hasAttribute(
               "data-template-engine-loop-item",
@@ -2105,7 +2334,7 @@
         node,
         NodeFilter.SHOW_ELEMENT,
         (element) => {
-          if (isNestedLoopNode(element)) {
+          if (isNestedSubtreeNode(element)) {
             return;
           }
 
@@ -2166,10 +2395,10 @@
             this.#applyAttribute(element, property, value);
           }
 
-          if (element.hasAttribute("data-if")) {
+          if (element.hasAttribute("data-show")) {
             const visible = Boolean(
               this.#eval(
-                element.getAttribute("data-if").trim(),
+                element.getAttribute("data-show").trim(),
                 context,
               ),
             );
@@ -2177,6 +2406,40 @@
           }
         },
       );
+    }
+
+    #runEventModifiers(event, target, attrName, modifiers) {
+      for (const mod of modifiers) {
+        if (mod === "self" && event.target !== target) {
+          return false;
+        }
+
+        const expectedKey =
+          TemplateEngine.#KEY_MODIFIERS[mod];
+        if (expectedKey && event.key !== expectedKey) {
+          return false;
+        }
+      }
+
+      if (modifiers.includes("once")) {
+        if (!target.__templateEngineOnceFired) {
+          target.__templateEngineOnceFired = new Set();
+        }
+        if (target.__templateEngineOnceFired.has(attrName)) {
+          return false;
+        }
+        target.__templateEngineOnceFired.add(attrName);
+      }
+
+      if (modifiers.includes("prevent")) {
+        event.preventDefault();
+      }
+
+      if (modifiers.includes("stop")) {
+        event.stopPropagation();
+      }
+
+      return true;
     }
 
     #applyAttribute(element, attribute, value) {

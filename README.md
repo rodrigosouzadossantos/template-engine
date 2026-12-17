@@ -120,7 +120,11 @@ method definitions via:
 
 - `data-spot="expr"` / `data-text="expr"`: Binds evaluated text via
   `element.textContent` (XSS-safe).
-- `data-if="expr"`: Toggles element visibility (`display: none`).
+- `data-if="expr"` / `data-else-if="expr"` / `data-else`:
+  Structurally mounts and unmounts conditional DOM branches around a
+  comment anchor (falsy branches are not rendered or kept in DOM).
+- `data-show="expr"`: Fast CSS `display: none` visibility toggle
+  for frequently flipped elements without tearing down DOM state.
 - `data-for="item in items"` / `data-for="(item, idx) in items"`:
   Renders scoped loop items per loop instance; nested loops retain
   outer loop variables in event handlers. Pair with
@@ -131,10 +135,14 @@ method definitions via:
   properties (`value`, `checked`, `disabled`, etc.). `:class`
   preserves static classes even inside loops, and `:value` skips
   overwriting the currently focused element inside Shadow DOM.
-- `@event="handler(args)"`: Shadow-root delegated event handling
-  supporting `event`, `e`, `$event`, and loop variables.
+- `@event.modifier="handler(args)"`: Shadow-root delegated event
+  handling supporting `event`, `e`, `$event`, loop variables, and
+  chained modifiers: `.prevent`, `.stop`, `.self`, `.once`, plus
+  key filters (`.enter`, `.escape`/`.esc`, `.tab`, `.space`, `.up`,
+  `.down`, `.left`, `.right`).
 - `data-ref="name"`: Exposes cached element lookup via `this.refs`
-  (invalidated automatically when loops re-render).
+  (invalidated automatically when loops or `data-if` branches
+  change).
 
 ### Lifecycle & Methods
 
