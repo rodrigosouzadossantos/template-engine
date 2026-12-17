@@ -16,7 +16,10 @@
   "scripts": {
     "prebuild": "npm run clean",
     "build": "rollup -c",
+    "check": "bash check.sh",
+    "check:fast": "bash check.sh --fast",
     "clean": "node clean.js",
+    "commit": "bash commit.sh",
     "postinstall": "npx sort-package-json",
     "start": "node server.mjs",
     "test": "node --test ../tests/template-engine.test.mjs"

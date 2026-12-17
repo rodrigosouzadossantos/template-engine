@@ -251,6 +251,25 @@ This runs `tools/clean.js` followed by Rollup (`tools/rollup.config.js`),
 transpiling and minifying JS/CSS/HTML from `src/`, `examples/`, and
 `demo/` into `dist/`.
 
+### Verification (`tools/check.sh` & `tools/commit.sh`)
+
+Run the compact verification suite (prints one summary line per check
+and only emits details on failure):
+
+```bash
+# Full check: Biome lint, <= 69-col wrap, bash -n, py AST, tests, build
+npm --prefix tools run check
+
+# Fast check (skip Rollup dist/ build)
+npm --prefix tools run check:fast
+
+# Selective checks directly via Bash
+bash tools/check.sh --only=lint,test
+
+# Stage, SSH-sign commit, and verify tree/signature in one call
+bash tools/commit.sh -m "feat(scope): summary" -- file1 file2
+```
+
 ---
 
 ## Caching & Diagnostics
