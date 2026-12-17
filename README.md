@@ -105,9 +105,16 @@ myCard.addEventListener('status-changed', (event) => {
 
 Components in `examples/` are HTML files containing a `<template
 data-component="name">` element, optional `<style>` rules, and
-method definitions either inline (`<script data-script>`) or in a
-companion `./<name>.js` file (`<template data-script>`). When both
-are present, their methods are merged.
+method definitions via:
+
+- Inline `<script data-script>` blocks or companion `./<name>.js`
+  files (`<template data-script>`), merged when both are present.
+- Native ES modules via `data-module` (`data-module="./path.mjs"`
+  or bare `data-module` defaulting to `./<name>.js`), importing
+  named function exports and function properties from `export
+  default`. Pairing `data-module` with the AST evaluator lets
+  scripted components run cleanly under strict CSP
+  (`script-src 'self'`, without `'unsafe-eval'`).
 
 ### Directives Reference
 

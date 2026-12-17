@@ -17,6 +17,7 @@ const rootDir = path.resolve(__dirname, "..");
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
 };
@@ -874,6 +875,100 @@ describe("TemplateEngine browser regressions", () => {
       });
     } finally {
       fixtures.delete("proto-demo.html");
+    }
+  });
+
+  it("loads data-module ESM scripts under strict CSP", async () => {
+    fixtures.set("esm-helper.mjs", "export const STEP = 2;\n");
+    fixtures.set(
+      "esm-demo.mjs",
+      `import { STEP } from "./esm-helper.mjs";
+      export function onMount() {
+        this.setProps({ count: 0 });
+      }
+      export async function bump() {
+        await Promise.resolve();
+        const next = (this.getProps().count || 0) + STEP;
+        this.setProps({ count: next });
+        this.emit("bumped", { count: next });
+      }
+      export default {
+        reset() {
+          this.setProps({ count: 0 });
+        },
+      };`,
+    );
+    fixtures.set(
+      "esm-demo.html",
+      `<template
+        data-component="esm-demo"
+        data-module="./esm-demo.mjs">
+        <span data-spot="count"></span>
+        <button type="button" class="inc" @click="bump">+</button>
+        <button
+          type="button"
+          class="rst"
+          @click="reset">0</button>
+      </template>`,
+    );
+
+    const cspHeaders = {
+      "Content-Security-Policy": "script-src 'self'",
+    };
+
+    try {
+      await withPage(
+        "<esm-demo></esm-demo>",
+        async (p) => {
+          await waitReady(p, "esm-demo");
+
+          const res = await p.evaluate(async () => {
+            let cspViolations = 0;
+            document.addEventListener(
+              "securitypolicyviolation",
+              () => {
+                cspViolations++;
+              },
+            );
+
+            const el = document.querySelector("esm-demo");
+            const events = [];
+            el.addEventListener("bumped", (ev) => {
+              events.push(ev.detail);
+            });
+
+            const span = el._shadow.querySelector("span");
+            const initial = span.textContent;
+
+            el._shadow.querySelector(".inc").click();
+            await new Promise((r) => setTimeout(r, 20));
+            const afterBump = span.textContent;
+
+            el._shadow.querySelector(".rst").click();
+            await Promise.resolve();
+            const afterReset = span.textContent;
+
+            return {
+              initial,
+              afterBump,
+              afterReset,
+              events,
+              cspViolations,
+            };
+          });
+
+          assert.equal(res.initial, "0");
+          assert.equal(res.afterBump, "2");
+          assert.equal(res.afterReset, "0");
+          assert.deepEqual(res.events, [{ count: 2 }]);
+          assert.equal(res.cspViolations, 0);
+        },
+        { headers: cspHeaders },
+      );
+    } finally {
+      fixtures.delete("esm-helper.mjs");
+      fixtures.delete("esm-demo.mjs");
+      fixtures.delete("esm-demo.html");
     }
   });
 });

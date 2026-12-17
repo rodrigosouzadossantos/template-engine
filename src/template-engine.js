@@ -576,6 +576,44 @@
       }
     }
 
+    async #loadModuleMethods(moduleSpec, name) {
+      const raw = moduleSpec.trim() || `./${name}.js`;
+
+      try {
+        const moduleUrl = new URL(raw, document.baseURI).href;
+        const mod = await import(moduleUrl);
+        const methods = {};
+
+        if (mod?.default && typeof mod.default === "object") {
+          for (const [key, val] of Object.entries(
+            mod.default,
+          )) {
+            if (typeof val === "function") {
+              methods[key] = val;
+            }
+          }
+        }
+
+        for (const [key, val] of Object.entries(mod)) {
+          if (
+            key !== "default" &&
+            typeof val === "function"
+          ) {
+            methods[key] = val;
+          }
+        }
+
+        return methods;
+      } catch (error) {
+        console.error(
+          `[TemplateEngine] Failed to load module ` +
+            `"${raw}" for <${name}>:`,
+          error,
+        );
+        return {};
+      }
+    }
+
     async #register(name, templateElement) {
       name = String(name || "")
         .trim()
@@ -595,6 +633,14 @@
       this.#loadingTrack.add(name);
 
       let dataScript = "";
+      let moduleMethods = {};
+
+      if (templateElement.hasAttribute("data-module")) {
+        moduleMethods = await this.#loadModuleMethods(
+          templateElement.getAttribute("data-module") || "",
+          name,
+        );
+      }
 
       if (templateElement.hasAttribute("data-script")) {
         try {
@@ -714,6 +760,7 @@
             templateHTML,
             dataScript,
             scriptText,
+            moduleMethods,
             eventTypes,
             name,
           );
@@ -870,6 +917,7 @@
       templateHTML,
       dataScript,
       scriptText,
+      moduleMethods,
       eventTypes,
       name,
     ) {
@@ -905,6 +953,10 @@
             state.methods,
             this.#parseMethods(scriptText, name),
           );
+        }
+
+        if (moduleMethods) {
+          Object.assign(state.methods, moduleMethods);
         }
 
         for (const [methodName, method] of Object.entries(
