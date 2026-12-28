@@ -193,6 +193,10 @@
         debug: false,
         meta: null,
         lastProvidedValues: new Map(),
+        internals: null,
+        hydrated: false,
+        initialFormValue: undefined,
+        customValidityActive: false,
 
         initialized: false,
         mounted: false,
@@ -770,9 +774,18 @@
 
       const debugAttr =
         templateElement.hasAttribute("data-debug");
+      const isFormAssociated =
+        templateElement.hasAttribute("data-form");
+      const formProp =
+        templateElement
+          .getAttribute("data-form")
+          ?.trim()
+          .toLowerCase() || "value";
       const meta = {
         tagName: name,
         propSpecs,
+        formAssociated: isFormAssociated,
+        formProp,
         intervals: this.#parseIntervals(
           templateElement.getAttribute("data-interval"),
         ),
@@ -848,11 +861,14 @@
         cssVars,
         methods: staticMethodNames,
         stylesheets,
+        formAssociated: isFormAssociated,
       });
 
       const engine = this;
 
       class TemplateComponent extends HTMLElement {
+        static formAssociated = isFormAssociated;
+
         static get observedAttributes() {
           return observedProps;
         }
@@ -866,16 +882,33 @@
           state.propSpecs = propSpecs;
           state.meta = meta;
           state.debug = meta.debug;
-          state.shadow = this.attachShadow({
-            mode: "closed",
-          });
+          state.internals =
+            typeof this.attachInternals === "function"
+              ? this.attachInternals()
+              : null;
+
+          const existingShadow =
+            state.internals?.shadowRoot
+            || this.shadowRoot
+            || null;
+
+          if (existingShadow) {
+            state.shadow = existingShadow;
+            state.hydrated = true;
+          } else {
+            state.shadow = this.attachShadow({
+              mode: "closed",
+            });
+            state.hydrated = false;
+            this.style.visibility = "hidden";
+          }
+
           state.proxy = engine.#createComponentProxy(
             this,
             state,
           );
 
           engine.#componentState.set(this, state);
-          this.style.visibility = "hidden";
 
           state.readyPromise = engine.#initializeComponent(
             this,
@@ -1032,8 +1065,134 @@
             }
           }
 
+          if (
+            state.meta?.formAssociated
+            && Object.hasOwn(coerced, state.meta.formProp)
+          ) {
+            engine.#syncFormState(component, state);
+          }
+
           if (state.mounted)
             engine.#scheduleRender(component);
+        }
+
+        formAssociatedCallback(form) {
+          const state = engine.#getState(this);
+          if (
+            state
+            && typeof this.onFormAssociated === "function"
+          ) {
+            this.onFormAssociated.call(state.proxy, form);
+          }
+        }
+
+        formDisabledCallback(disabled) {
+          const state = engine.#getState(this);
+          if (!state) return;
+          this.setProps({ disabled });
+          if (typeof this.onFormDisabled === "function") {
+            this.onFormDisabled.call(state.proxy, disabled);
+          }
+        }
+
+        formResetCallback() {
+          const state = engine.#getState(this);
+          if (!state?.meta?.formAssociated) return;
+          state.customValidityActive = false;
+          this.setProps({
+            [state.meta.formProp]: state.initialFormValue,
+          });
+          engine.#syncFormState(this, state);
+          if (typeof this.onFormReset === "function") {
+            this.onFormReset.call(state.proxy);
+          }
+        }
+
+        formStateRestoreCallback(stateVal, mode) {
+          const state = engine.#getState(this);
+          if (!state?.meta?.formAssociated) return;
+          this.setProps({
+            [state.meta.formProp]: stateVal,
+          });
+          if (typeof this.onFormRestore === "function") {
+            this.onFormRestore.call(
+              state.proxy,
+              stateVal,
+              mode,
+            );
+          }
+        }
+
+        get isHydrated() {
+          const state = engine.#getState(this);
+          return Boolean(state?.hydrated);
+        }
+
+        get internals() {
+          const state = engine.#getState(this);
+          return state?.internals || null;
+        }
+
+        get form() {
+          const state = engine.#getState(this);
+          return state?.internals?.form || null;
+        }
+
+        get validity() {
+          const state = engine.#getState(this);
+          return state?.internals?.validity || null;
+        }
+
+        get validationMessage() {
+          const state = engine.#getState(this);
+          return state?.internals?.validationMessage || "";
+        }
+
+        setFormValue(value, stateValue) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (
+            !state?.meta?.formAssociated
+            || !state.internals
+          )
+            return;
+          state.internals.setFormValue(value, stateValue);
+        }
+
+        setValidity(flags = {}, message = "", anchor) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (
+            !state?.meta?.formAssociated
+            || !state.internals
+          )
+            return;
+          const anchorEl = anchor
+            ? engine.#resolveEl(component, anchor)
+            : undefined;
+          const hasFlag = Boolean(
+            flags && Object.values(flags).some(Boolean),
+          );
+          state.customValidityActive = hasFlag;
+          state.internals.setValidity(
+            flags,
+            message,
+            anchorEl,
+          );
+        }
+
+        checkValidity() {
+          const state = engine.#getState(this);
+          return (
+            state?.internals?.checkValidity?.() ?? true
+          );
+        }
+
+        reportValidity() {
+          const state = engine.#getState(this);
+          return (
+            state?.internals?.reportValidity?.() ?? true
+          );
         }
 
         get abortSignal() {
@@ -1601,18 +1760,42 @@
         if (this.#masterStylesPromise)
           await this.#masterStylesPromise;
 
-        await this.#injectComponentStyles(
-          component,
-          state,
-          stylesheets,
-          styleText,
-        );
+        let container;
 
-        const container = document.createElement("div");
-        container.className = "template-engine-root";
-        container.innerHTML = templateHTML;
+        if (state.hydrated) {
+          if (
+            !state.shadow.adoptedStyleSheets?.length
+            && !state.shadow.querySelector("style")
+          ) {
+            await this.#injectComponentStyles(
+              component,
+              state,
+              stylesheets,
+              styleText,
+            );
+          }
 
-        state.shadow.appendChild(container);
+          container =
+            state.shadow.querySelector(
+              ".template-engine-root",
+            )
+            || state.shadow.firstElementChild
+            || state.shadow;
+        } else {
+          await this.#injectComponentStyles(
+            component,
+            state,
+            stylesheets,
+            styleText,
+          );
+
+          container = document.createElement("div");
+          container.className = "template-engine-root";
+          container.innerHTML = templateHTML;
+
+          state.shadow.appendChild(container);
+        }
+
         state.container = container;
         state.refsCache = null;
 
@@ -2620,7 +2803,21 @@
       }
 
       const mountStart = performance.now();
+
+      if (state.meta?.formAssociated) {
+        state.initialFormValue =
+          state.props[state.meta.formProp];
+        this.#syncFormState(component, state);
+      }
+
       this.#render(component);
+
+      if (
+        state.hydrated
+        && typeof component.onHydrate === "function"
+      ) {
+        component.onHydrate.call(state.proxy);
+      }
 
       if (typeof component.onMount === "function") {
         component.onMount.call(state.proxy);
@@ -2634,7 +2831,7 @@
       if (state.destroyed) return;
 
       state.mounted = true;
-      component.style.visibility = "";
+      if (!state.hydrated) component.style.visibility = "";
 
       for (const ctrl of [...state.controllers]) {
         try {
@@ -2642,11 +2839,105 @@
         } catch {}
       }
 
+      if (state.hydrated) {
+        this.#emitDiagnostic(state, "onHydrate", {
+          tag: component.tagName.toLowerCase(),
+          hydrated: true,
+          durationMs: performance.now() - mountStart,
+        });
+      }
+
       this.#emitDiagnostic(state, "onMount", {
         tag: component.tagName.toLowerCase(),
+        hydrated: state.hydrated,
         durationMs: performance.now() - mountStart,
         renderCount: state.renderCount,
       });
+    }
+
+    #syncFormState(component, state) {
+      if (!state?.meta?.formAssociated || !state.internals)
+        return;
+
+      const val = state.props[state.meta.formProp];
+      let formVal;
+      if (
+        (typeof File !== "undefined" && val instanceof File)
+        || (typeof FormData !== "undefined"
+          && val instanceof FormData)
+      ) {
+        formVal = val;
+      } else if (val == null || val === false) {
+        formVal = null;
+      } else {
+        formVal = String(val);
+      }
+
+      try {
+        state.internals.setFormValue(formVal);
+      } catch {}
+
+      if (state.customValidityActive) return;
+
+      const required = component.hasAttribute("required");
+      if (
+        required
+        && (val == null || val === "" || val === false)
+      ) {
+        state.internals.setValidity(
+          { valueMissing: true },
+          "Please fill out this field.",
+        );
+        return;
+      }
+
+      if (typeof val === "string" && val.length > 0) {
+        const minAttr = component.getAttribute("minlength");
+        if (minAttr !== null) {
+          const minLen = Number(minAttr);
+          if (
+            Number.isFinite(minLen)
+            && val.length < minLen
+          ) {
+            state.internals.setValidity(
+              { tooShort: true },
+              `Minimum length is ${minLen}.`,
+            );
+            return;
+          }
+        }
+
+        const maxAttr = component.getAttribute("maxlength");
+        if (maxAttr !== null) {
+          const maxLen = Number(maxAttr);
+          if (
+            Number.isFinite(maxLen)
+            && val.length > maxLen
+          ) {
+            state.internals.setValidity(
+              { tooLong: true },
+              `Maximum length is ${maxLen}.`,
+            );
+            return;
+          }
+        }
+
+        const pattern = component.getAttribute("pattern");
+        if (pattern) {
+          try {
+            const re = new RegExp(`^(?:${pattern})$`);
+            if (!re.test(val)) {
+              state.internals.setValidity(
+                { patternMismatch: true },
+                "Value does not match required pattern.",
+              );
+              return;
+            }
+          } catch {}
+        }
+      }
+
+      state.internals.setValidity({});
     }
 
     async #waitForAssets(root) {
@@ -5118,6 +5409,9 @@
               name: schema.tagName,
               tagName: schema.tagName,
               customElement: true,
+              ...(schema.formAssociated
+                ? { formAssociated: true }
+                : {}),
               attributes: schema.props.map((p) => ({
                 name: p.name,
                 type: { text: p.type },
