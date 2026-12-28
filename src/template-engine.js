@@ -900,7 +900,6 @@
               mode: "closed",
             });
             state.hydrated = false;
-            this.style.visibility = "hidden";
           }
 
           state.proxy = engine.#createComponentProxy(
@@ -939,6 +938,9 @@
           if (state.initialized) return;
 
           state.initialized = true;
+          if (!state.hydrated && !state.mounted) {
+            this.style.visibility = "hidden";
+          }
 
           state.readyPromise
             .then(() => {
@@ -5370,6 +5372,9 @@
     }
 
     async register(name, templateOrHtml) {
+      const key = String(name || "")
+        .trim()
+        .toLowerCase();
       let template = templateOrHtml;
       if (typeof templateOrHtml === "string") {
         const parser = new DOMParser();
@@ -5386,7 +5391,19 @@
         throw new TemplateEngineTemplateError(
           `No <template> provided for "${name}"`,
         );
-      await this.#register(name, template);
+      const addedLoading = Boolean(
+        key && !this.#loadingTrack.has(key),
+      );
+      if (addedLoading) this.#loadingTrack.add(key);
+      try {
+        await this.#register(name, template);
+        if (key) this.#releaseWaiting(key);
+      } catch (err) {
+        if (addedLoading && !customElements.get(key)) {
+          this.#loadingTrack.delete(key);
+        }
+        throw err;
+      }
     }
 
     getSchema(name) {

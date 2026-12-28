@@ -2762,4 +2762,147 @@ describe("TemplateEngine browser regressions", () => {
       }
     },
   );
+
+  it(
+    "document.createElement after register() obeys spec",
+    async () => {
+      await withPage("", async (page) => {
+        const res = await page.evaluate(async () => {
+          const tpl =
+            '<template data-component="ctor-box">'
+            + '<p class="hi">Hi</p></template>';
+          await window.TemplateEngine.register(
+            "ctor-box",
+            tpl,
+          );
+          const el = document.createElement("ctor-box");
+          const attrsBefore = el.attributes.length;
+          const styleBefore = el.getAttribute("style");
+          document.body.appendChild(el);
+          const visOnConnect = el.style.visibility;
+
+          await new Promise((resolve) => {
+            const tick = () => {
+              if (
+                el._shadow?.querySelector(".hi")
+                && el.style.visibility === ""
+              ) {
+                resolve();
+              } else {
+                requestAnimationFrame(tick);
+              }
+            };
+            tick();
+          });
+
+          const text =
+            el._shadow.querySelector(".hi").textContent;
+          const visAfter = el.style.visibility;
+
+          el.remove();
+          document.body.appendChild(el);
+
+          await new Promise((resolve) => {
+            const tick = () => {
+              if (
+                el._shadow?.querySelector(".hi")
+                && el.style.visibility === ""
+              ) {
+                resolve();
+              } else {
+                requestAnimationFrame(tick);
+              }
+            };
+            tick();
+          });
+
+          return {
+            attrsBefore,
+            styleBefore,
+            visOnConnect,
+            text,
+            visAfter,
+            remountText:
+              el._shadow.querySelector(".hi").textContent,
+            remountVis: el.style.visibility,
+          };
+        });
+
+        assert.equal(res.attrsBefore, 0);
+        assert.equal(res.styleBefore, null);
+        assert.equal(res.visOnConnect, "hidden");
+        assert.equal(res.text, "Hi");
+        assert.equal(res.visAfter, "");
+        assert.equal(res.remountText, "Hi");
+        assert.equal(res.remountVis, "");
+      });
+    },
+  );
+
+  it(
+    "register() guards pre-existing tag from auto-load",
+    async () => {
+      fixtures.set(
+        "race-box.mjs",
+        'export function onMount() {'
+          + ' this.setProps({ msg: "from-module" }); }',
+      );
+      const html = [
+        "<race-box></race-box>",
+        "<script>",
+        "  window.TemplateEngine.register(",
+        '    "race-box",',
+        '    \'<template data-component="race-box" '
+          + 'data-module="./race-box.mjs">'
+          + '<span class="out" data-spot="msg">'
+          + "</span></template>',",
+        "  );",
+        "</script>",
+      ].join("\n");
+      fixtures.set("test-page.html", {
+        body: buildShellPage(html),
+        headers: {},
+      });
+
+      const page = await browser.newPage();
+      const errors = [];
+      const raceHtmlRequests = [];
+      page.on("pageerror", (err) => errors.push(err));
+      page.on("request", (req) => {
+        if (req.url().endsWith("/race-box.html")) {
+          raceHtmlRequests.push(req.url());
+        }
+      });
+
+      try {
+        await page.goto(`${baseUrl}/test-page.html`);
+        await page.waitForFunction(() => {
+          const el = document.querySelector("race-box");
+          const out = el?._shadow?.querySelector(".out");
+          return (
+            out?.textContent === "from-module"
+            && el.style.visibility === ""
+          );
+        });
+
+        const res = await page.evaluate(() => {
+          const el = document.querySelector("race-box");
+          return {
+            outText:
+              el._shadow.querySelector(".out").textContent,
+            visibility: el.style.visibility,
+          };
+        });
+
+        assert.equal(errors.length, 0, `${errors}`);
+        assert.deepEqual(raceHtmlRequests, []);
+        assert.equal(res.outText, "from-module");
+        assert.equal(res.visibility, "");
+      } finally {
+        fixtures.delete("race-box.mjs");
+        fixtures.delete("test-page.html");
+        await page.close();
+      }
+    },
+  );
 });
