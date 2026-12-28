@@ -1647,4 +1647,579 @@ describe("TemplateEngine browser regressions", () => {
       }
     },
   );
+
+  it(
+    "shares multi-style adoptedStyleSheets and --te-* tokens",
+    async () => {
+      fixtures.set(
+        "multi-style.html",
+        `<template data-component="multi-style">
+          <style>
+            :host { color: var(--te-fg); }
+            .a { padding: var(--te-pad); }
+          </style>
+          <style>
+            .b { border-radius: var(--te-radius); }
+          </style>
+          <div class="a b" part="box">ok</div>
+        </template>`,
+      );
+      try {
+        await withPage(
+          "<multi-style></multi-style>"
+            + "<multi-style></multi-style>",
+          async (page) => {
+            await page.waitForFunction(() => {
+            const els = [
+              ...document.querySelectorAll("multi-style"),
+            ];
+            return (
+              els.length === 2
+              && els.every(
+                (el) => el.style.visibility !== "hidden",
+              )
+            );
+          });
+          const res = await page.evaluate(() => {
+            const [e1, e2] =
+              document.querySelectorAll("multi-style");
+            const s1 = e1._shadow.adoptedStyleSheets;
+            const s2 = e2._shadow.adoptedStyleSheets;
+            const box = e1._shadow.querySelector(".b");
+            const cs = getComputedStyle(box);
+            const shared =
+              s1.length > 0 && s1.at(-1) === s2.at(-1);
+            return {
+              shared,
+              pad: cs.paddingTop,
+              radius: cs.borderTopLeftRadius,
+              part: box.getAttribute("part"),
+            };
+          });
+          assert.equal(res.shared, true);
+          assert.equal(res.pad, "12px");
+          assert.equal(res.radius, "8px");
+          assert.equal(res.part, "box");
+        });
+      } finally {
+        fixtures.delete("multi-style.html");
+      }
+    },
+  );
+
+  it(
+    "coerces typed data-props with defaults and !reflect",
+    async () => {
+      fixtures.set(
+        "typed-props.html",
+        `<template
+          data-component="typed-props"
+          data-props="open:boolean=false!reflect;
+            ttl:number=5000;
+            label:string=hi;
+            meta:json={}"
+        >
+          <span class="lbl" data-spot="label"></span>
+          <span class="ttl" data-spot="ttl"></span>
+          <span class="open" data-spot="open"></span>
+        </template>`,
+      );
+      try {
+        await withPage(
+          "<typed-props></typed-props>",
+          async (page) => {
+            await page.waitForFunction(() => {
+            const el = document.querySelector("typed-props");
+            return el && el.style.visibility !== "hidden";
+          });
+          const res = await page.evaluate(async () => {
+            const el = document.querySelector("typed-props");
+            const init = el.getProps();
+            const initAttr = el.hasAttribute("open");
+            el.setProps({ open: true, ttl: "2500" });
+            await Promise.resolve();
+            const openAttr = el.hasAttribute("open");
+            const after = el.getProps();
+            el.removeAttribute("open");
+            await Promise.resolve();
+            return {
+              init,
+              initAttr,
+              openAttr,
+              afterTtl: after.ttl,
+              closed: el.getProps().open,
+            };
+          });
+          assert.equal(res.init.open, false);
+          assert.equal(res.init.ttl, 5000);
+          assert.equal(res.init.label, "hi");
+          assert.deepEqual(res.init.meta, {});
+          assert.equal(res.initAttr, false);
+          assert.equal(res.openAttr, true);
+          assert.strictEqual(res.afterTtl, 2500);
+          assert.equal(res.closed, false);
+        });
+      } finally {
+        fixtures.delete("typed-props.html");
+      }
+    },
+  );
+
+  it(
+    "runs lifecycle controllers and cleans up on remove",
+    async () => {
+      fixtures.set(
+        "ctrl-demo.html",
+        `<template
+          data-component="ctrl-demo"
+          data-interval="25:onTick"
+          data-resize="onResize"
+          data-stream="stream:onEvent|throttle:10"
+        >
+          <span class="ticks" data-spot="ticks">0</span>
+          <span class="ev" data-spot="last"></span>
+          <script data-script>
+            function onTick() {
+              const cur = this.getProps().ticks || 0;
+              this.setProps({ ticks: cur + 1 });
+            }
+            function onResize(_e, rect) {
+              this.resized = rect.width >= 0;
+            }
+            function onEvent(val) {
+              this.setProps({ last: val });
+            }
+          </script>
+        </template>`,
+      );
+      try {
+        await withPage("", async (page) => {
+          const res = await page.evaluate(async () => {
+            let unsubCalls = 0;
+            let emitStream;
+            const stream = {
+              subscribe(cb) {
+                emitStream = cb;
+                return () => {
+                  unsubCalls++;
+                };
+              },
+            };
+            await window.TemplateEngine.register(
+              "ctrl-demo",
+              await (await fetch("/ctrl-demo.html")).text(),
+            );
+            const el = window.TemplateEngine.create(
+              "ctrl-demo",
+              { props: { ticks: 0, stream } },
+            );
+            document.body.appendChild(el);
+            await new Promise((resolve) => {
+              const check = () => {
+                if (
+                  el.style.visibility !== "hidden"
+                  && el.getProps().ticks >= 1
+                )
+                  resolve();
+                else setTimeout(check, 15);
+              };
+              check();
+            });
+            const before = el.getProps().ticks;
+            emitStream("ping");
+            await new Promise((r) => setTimeout(r, 40));
+            const last = el.getProps().last;
+            const sig = el.abortSignal;
+            el.remove();
+            const ticksAfterRm = el.getProps().ticks;
+            await new Promise((r) => setTimeout(r, 80));
+            return {
+              before,
+              last,
+              aborted: sig.aborted,
+              unsubCalls,
+              stable: el.getProps().ticks === ticksAfterRm,
+              resized: Boolean(el.resized),
+            };
+          });
+          assert.ok(res.before >= 1);
+          assert.equal(res.last, "ping");
+          assert.equal(res.aborted, true);
+          assert.equal(res.unsubCalls, 1);
+          assert.equal(res.stable, true);
+          assert.equal(res.resized, true);
+        });
+      } finally {
+        fixtures.delete("ctrl-demo.html");
+      }
+    },
+  );
+
+  it(
+    "preserves data-static DOM and bridges data-host",
+    async () => {
+      fixtures.set(
+        "host-demo.html",
+        `<template data-component="host-demo">
+          <div
+            data-ref="vp"
+            data-host="makeScene"
+            data-static
+          >initial</div>
+          <span class="label" data-spot="label"></span>
+          <script data-script>
+            function makeScene(el, props) {
+              this.log = ["mount:" + props.label];
+              el.innerHTML = "<canvas></canvas>";
+              el.style.transform = "translate3d(10px,20px,0)";
+              const self = this;
+              return {
+                sync(next) {
+                  self.log.push("sync:" + next.label);
+                },
+                dispose() {
+                  self.log.push("dispose");
+                },
+              };
+            }
+          </script>
+        </template>`,
+      );
+      try {
+        await withPage(
+          '<host-demo label="v1"></host-demo>',
+          async (page) => {
+            await page.waitForFunction(() => {
+            const el = document.querySelector("host-demo");
+            return (
+              el && el.style.visibility !== "hidden" && el.log
+            );
+          });
+          const res = await page.evaluate(async () => {
+            const el = document.querySelector("host-demo");
+            el.setProps({ label: "v2" });
+            await Promise.resolve();
+            const vp = el.refs.vp;
+            const hasCanvas = Boolean(
+              vp.querySelector("canvas"),
+            );
+            const transform = vp.style.transform;
+            const lbl =
+              el._shadow.querySelector(".label").textContent;
+            el.remove();
+            return {
+              hasCanvas,
+              transform,
+              lbl,
+              log: el.log,
+            };
+          });
+          assert.equal(res.hasCanvas, true);
+          assert.equal(
+            res.transform,
+            "translate3d(10px, 20px, 0px)",
+          );
+          assert.equal(res.lbl, "v2");
+          assert.deepEqual(res.log, [
+            "mount:v1",
+            "sync:v2",
+            "dispose",
+          ]);
+        });
+      } finally {
+        fixtures.delete("host-demo.html");
+      }
+    },
+  );
+
+  it(
+    "propagates context across closed Shadow DOM",
+    async () => {
+      fixtures.set(
+        "ctx-parent.html",
+        `<template
+          data-component="ctx-parent"
+          data-provide="theme:theme"
+        >
+          <ctx-child></ctx-child>
+        </template>`,
+      );
+      fixtures.set(
+        "ctx-child.html",
+        `<template
+          data-component="ctx-child"
+          data-consume="theme:activeTheme"
+        >
+          <span class="t" data-spot="activeTheme"></span>
+        </template>`,
+      );
+      try {
+        await withPage("", async (page) => {
+          const res = await page.evaluate(async () => {
+            await window.TemplateEngine.register(
+              "ctx-parent",
+              await (await fetch("/ctx-parent.html")).text(),
+            );
+            await window.TemplateEngine.register(
+              "ctx-child",
+              await (await fetch("/ctx-child.html")).text(),
+            );
+            const p = window.TemplateEngine.create(
+              "ctx-parent",
+              { props: { theme: "dark" } },
+            );
+            document.body.appendChild(p);
+            await new Promise((resolve) => {
+              const check = () => {
+                const c =
+                  p._shadow?.querySelector("ctx-child");
+                if (
+                  c?._shadow
+                  && c.style.visibility !== "hidden"
+                )
+                  resolve();
+                else setTimeout(check, 15);
+              };
+              check();
+            });
+            const c = p._shadow.querySelector("ctx-child");
+            const t1 =
+              c._shadow.querySelector(".t").textContent;
+            p.setProps({ theme: "light" });
+            await Promise.resolve();
+            await Promise.resolve();
+            const t2 =
+              c._shadow.querySelector(".t").textContent;
+            return { t1, t2 };
+          });
+          assert.equal(res.t1, "dark");
+          assert.equal(res.t2, "light");
+        });
+      } finally {
+        fixtures.delete("ctx-parent.html");
+        fixtures.delete("ctx-child.html");
+      }
+    },
+  );
+
+  it(
+    "manages data-task states and aborts stale runs",
+    async () => {
+      fixtures.set(
+        "task-demo.html",
+        `<template
+          data-component="task-demo"
+          data-task="result:load(itemId)"
+        >
+          <span class="st" data-spot="result.status"></span>
+          <span class="dt" data-spot="result.data"></span>
+          <script data-script>
+            function load(id, opts) {
+              return new Promise((resolve, reject) => {
+                if (id === "err") {
+                  reject(new Error("boom"));
+                  return;
+                }
+                const delay = id === "slow" ? 250 : 10;
+                const t = setTimeout(
+                  () => resolve("ok:" + id),
+                  delay,
+                );
+                opts.signal.addEventListener("abort", () => {
+                  clearTimeout(t);
+                  this.aborted = (this.aborted || 0) + 1;
+                });
+              });
+            }
+          </script>
+        </template>`,
+      );
+      try {
+        await withPage(
+          '<task-demo itemId="init"></task-demo>',
+          async (page) => {
+            await page.waitForFunction(() => {
+            const el = document.querySelector("task-demo");
+            return el && el.style.visibility !== "hidden";
+          });
+          const res = await page.evaluate(async () => {
+            const el = document.querySelector("task-demo");
+            el.aborted = 0;
+            el.setProps({ itemId: "slow" });
+            await Promise.resolve();
+            el.setProps({ itemId: "fast" });
+            await new Promise((r) => setTimeout(r, 150));
+            const okData = el.getProps().result.data;
+            const okStatus = el.getProps().result.status;
+            const aborted = el.aborted || 0;
+            el.setProps({ itemId: "err" });
+            await new Promise((r) => setTimeout(r, 40));
+            return {
+              okData,
+              okStatus,
+              aborted,
+              errStatus: el.getProps().result.status,
+              errMsg: el.getProps().result.error?.message,
+            };
+          });
+          assert.equal(res.okStatus, "ready");
+          assert.equal(res.okData, "ok:fast");
+          assert.ok(res.aborted >= 1);
+          assert.equal(res.errStatus, "error");
+          assert.equal(res.errMsg, "boom");
+        });
+      } finally {
+        fixtures.delete("task-demo.html");
+      }
+    },
+  );
+
+  it(
+    "positions data-overlay and wires a11y directives",
+    async () => {
+      fixtures.set(
+        "a11y-demo.html",
+        `<template data-component="a11y-demo">
+          <div class="live" data-live="polite"
+            data-spot="notice"></div>
+          <div class="tabs" data-roving="button">
+            <button id="t1">One</button>
+            <button id="t2">Two</button>
+          </div>
+          <div class="trap" data-focus-trap="trapped">
+            <button id="b1">A</button>
+            <button id="b2">B</button>
+          </div>
+          <div class="tip" data-overlay="top|flip|clamp"
+            data-open="open">tip</div>
+        </template>`,
+      );
+      try {
+        await withPage(
+          '<a11y-demo notice="ready"></a11y-demo>',
+          async (page) => {
+            await page.waitForFunction(() => {
+            const el = document.querySelector("a11y-demo");
+            return el && el.style.visibility !== "hidden";
+          });
+          const res = await page.evaluate(async () => {
+            const el = document.querySelector("a11y-demo");
+            const s = el._shadow;
+            const live = s.querySelector(".live");
+            const t1 = s.querySelector("#t1");
+            const t2 = s.querySelector("#t2");
+            t1.focus();
+            t1.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: "ArrowRight",
+                bubbles: true,
+              }),
+            );
+            const rovingMoved = s.activeElement === t2;
+
+            el.setProps({ open: true, trapped: true });
+            await Promise.resolve();
+            const tip = s.querySelector(".tip");
+            const tipOpen = tip.matches(":popover-open");
+            const b1 = s.querySelector("#b1");
+            const b2 = s.querySelector("#b2");
+            b2.focus();
+            b2.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: "Tab",
+                bubbles: true,
+                cancelable: true,
+              }),
+            );
+            const wrapped = s.activeElement === b1;
+            el.setProps({ open: false, trapped: false });
+            await Promise.resolve();
+            return {
+              ariaLive: live.getAttribute("aria-live"),
+              ariaAtomic: live.getAttribute("aria-atomic"),
+              rovingMoved,
+              tipOpen,
+              wrapped,
+              tipClosed: !tip.matches(":popover-open"),
+            };
+          });
+          assert.equal(res.ariaLive, "polite");
+          assert.equal(res.ariaAtomic, "true");
+          assert.equal(res.rovingMoved, true);
+          assert.equal(res.tipOpen, true);
+          assert.equal(res.wrapped, true);
+          assert.equal(res.tipClosed, true);
+        });
+      } finally {
+        fixtures.delete("a11y-demo.html");
+      }
+    },
+  );
+
+  it(
+    "exposes schema, manifest, and diagnostics hooks",
+    async () => {
+      fixtures.set(
+        "diag-demo.html",
+        `<template
+          data-component="diag-demo"
+          data-props="count:number=0"
+          data-events="changed"
+        >
+          <style>:host { color: var(--te-fg); }</style>
+          <span part="val" data-spot="count"></span>
+        </template>`,
+      );
+      try {
+        await withPage("", async (page) => {
+          const res = await page.evaluate(async () => {
+            const events = [];
+            window.TemplateEngine.setDiagnostics({
+              onMount: (p) => events.push(["mount", p.tag]),
+              onRender: (p) => events.push(["render", p.tag]),
+              onUpdate: (p) => events.push(["update", p.tag]),
+              onDestroy: (p) =>
+                events.push(["destroy", p.tag]),
+            });
+            await window.TemplateEngine.register(
+              "diag-demo",
+              await (await fetch("/diag-demo.html")).text(),
+            );
+            const el =
+              window.TemplateEngine.create("diag-demo");
+            document.body.appendChild(el);
+            await new Promise((resolve) => {
+              const check = () => {
+                if (events.some((e) => e[0] === "mount"))
+                  resolve();
+                else setTimeout(check, 15);
+              };
+              check();
+            });
+            el.setProps({ count: 5 });
+            await Promise.resolve();
+            const schema =
+              window.TemplateEngine.getSchema("diag-demo");
+            const manifest =
+              window.TemplateEngine.getManifest();
+            el.remove();
+            window.TemplateEngine.setDiagnostics(null);
+            return { events, schema, manifest };
+          });
+          assert.equal(res.schema.tagName, "diag-demo");
+          assert.deepEqual(res.schema.events, ["changed"]);
+          assert.deepEqual(res.schema.parts, ["val"]);
+          assert.ok(res.schema.cssVars.includes("--te-fg"));
+          assert.equal(res.manifest.schemaVersion, "1.0.0");
+          const names = res.events.map((e) => e[0]);
+          assert.ok(names.includes("mount"));
+          assert.ok(names.includes("render"));
+          assert.ok(names.includes("update"));
+          assert.ok(names.includes("destroy"));
+        });
+      } finally {
+        fixtures.delete("diag-demo.html");
+      }
+    },
+  );
 });
