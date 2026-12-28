@@ -4,6 +4,19 @@
 */
 :host {
   font-family: 'Space Grotesk', sans-serif;
+  --te-font: 'Space Grotesk', sans-serif;
+  --te-mono: 'JetBrains Mono', monospace;
+  --te-surface: #13161f;
+  --te-surface-alt: #1a1f2e;
+  --te-border: #292d3a;
+  --te-fg: #e4e6ed;
+  --te-fg-muted: #747b91;
+  --te-accent: #5b8af5;
+  --te-status-ok: #65d68b;
+  --te-status-warn: #f5b942;
+  --te-status-down: #ef6b73;
+  --te-radius: 8px;
+  --te-pad: 12px;
 }
 
 * {
