@@ -39,7 +39,8 @@ function onMount() {
   }
 
   // Parse rows from text content, splitting on newlines
-  var rawContent = this.innerHTML || '';
+  var PIPE = '\u0000';
+  var rawContent = this.textContent || '';
   var rawLines = rawContent.split('\n');
   var rows = [];
 
@@ -54,12 +55,18 @@ function onMount() {
     var self = this;
     tbody.innerHTML = rows
       .map(function(row) {
-        var cells = row.split('|');
+        var safeRow = row.split('\\|').join(PIPE);
+        var cells = safeRow.split('|');
         var renderedCells = cells
           .map(function(cell, idx) {
             var colType = colDefs[idx] ? colDefs[idx].type : '';
-            var cls = colType ? ' class="cell-' + self.escapeHTML(colType) + '"' : '';
-            return '<td' + cls + '>' + self.escapeHTML(cell.trim()) + '</td>';
+            var cls = colType
+              ? ' class="cell-' + self.escapeHTML(colType) + '"'
+              : '';
+            var text = cell.split(PIPE).join('|').trim();
+            return '<td' + cls + '>'
+              + self.escapeHTML(text)
+              + '</td>';
           })
           .join('');
 

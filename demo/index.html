@@ -509,41 +509,105 @@
   </h2>
 
   <p class="section-desc">
-    Component instance API, lifecycle hooks, and supported template bindings.
+    Complete v1.2.0 reference for the singleton runtime,
+    component instance API, lifecycle and form hooks,
+    template directives, design tokens, and usage examples.
   </p>
 
-  <!-- Methods Table -->
+  <div class="features">
+    <a class="feature-pill" style="text-decoration:none;" href="#api-engine">Engine API</a>
+    <a class="feature-pill" style="text-decoration:none;" href="#api-instance">Instance API</a>
+    <a class="feature-pill" style="text-decoration:none;" href="#api-lifecycle">Lifecycle</a>
+    <a class="feature-pill" style="text-decoration:none;" href="#api-syntax">Template Syntax</a>
+    <a class="feature-pill" style="text-decoration:none;" href="#api-context">Expression Scope</a>
+    <a class="feature-pill" style="text-decoration:none;" href="#api-tokens">Design Tokens</a>
+    <a class="feature-pill" style="text-decoration:none;" href="#api-examples">Examples</a>
+  </div>
+
+  <h3 id="api-engine" style="font-size:1.1rem;font-weight:700;margin:2.25rem 0 1rem;">
+    Engine Singleton API (window.TemplateEngine)
+  </h3>
+
+  <!-- Engine Singleton Methods Table -->
   <data-table head="METHOD:code-accent | DESCRIPTION | RETURNS:code-type">
     TemplateEngine.create(name, opts) | Creates a registered component instance with optional props and named slot content. | HTMLElement
-    el.setProps(obj) | Merges properties into the component state and re-renders it. Mounted components also receive the onUpdate hook. | void
-    el.getProps() | Returns a shallow copy of the component's current props. | Object
-    el.emit(name, detail) | Dispatches a bubbling and composed CustomEvent from the component. | void
-    el.refs | Returns elements marked with data-ref, keyed by reference name. | Object
+    TemplateEngine.register(name, templateOrHtml) | Programmatically registers a &lt;template&gt; element or HTML string as a component. | Promise&lt;void&gt;
+    TemplateEngine.getSchema(name) | Returns cloned component metadata (props, events, provides, consumes, parts, cssVars, methods, stylesheets, formAssociated). | Object \| null
+    TemplateEngine.getManifest() | Generates a Custom Elements Manifest v1.0.0 JSON object for all registered components. | Object
+    TemplateEngine.setDiagnostics(hooks \| null) | Registers { onMount, onRender, onUpdate, onDestroy, onError } telemetry hooks (pass null for zero overhead). | void
   </data-table>
 
-  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
-    Component Lifecycle
+  <h3 id="api-instance" style="font-size:1.1rem;font-weight:700;margin:2.25rem 0 1rem;">
+    Component Instance API
+  </h3>
+
+  <p class="section-desc" style="margin:0 0 1rem;font-size:.9rem;">
+    Available on component instances and on <code>this</code> inside
+    component scripts. Managed resources, controllers, streams, tasks,
+    and context subscriptions auto-clean on disconnect.
+  </p>
+
+  <!-- Component Instance Methods Table -->
+  <data-table head="MEMBER:code-accent | DESCRIPTION | RETURNS:code-type">
+    el.setProps(obj) | Merges props synchronously and coalesces DOM re-renders and onUpdate() into one microtask flush. | void
+    el.getProps() | Returns a shallow copy of the component's current props. | Object
+    el.emit(name, detail) | Dispatches a bubbling, composed CustomEvent across shadow boundaries. | void
+    el.refs | Cached lookup map of shadow elements marked with data-ref, keyed by name. | Object
+    el.abortSignal | Lazily created AbortSignal that automatically aborts when the component disconnects. | AbortSignal
+    el.addController(ctrl) | Attaches a reactive controller ({ hostConnected, hostUpdated, hostDisconnected }) to the component lifecycle. | Object
+    el.useInterval(ms, fn) | Starts an interval bound to the component lifecycle; returns a manual stop function. | Function
+    el.useResize(targetOrFn, fn?) | Observes host or target element size via ResizeObserver; returns a disconnect function. | Function
+    el.useStream(source, fn, opts?) | Subscribes to an observable, callback, or EventTarget with optional { throttleMs, event } and auto-cleanup. | Function
+    el.useListener(target, type, fn, opts?) | Registers an event listener tied to abortSignal; returns a manual remove function. | Function
+    el.mountHost(elOrRef, adapter) | Mounts an imperative { mount, sync?, resize?, dispose? } engine (WebGL, canvas, charts) on a ref or element. | Function
+    el.provideContext(key, initialValue) | Broadcasts a reactive context value to descendant components across nested closed Shadow Roots. | Function
+    el.updateContext(key, nextValue) | Pushes a new value to all active consumers subscribed to key. | void
+    el.consumeContext(key, callback) | Subscribes to the nearest ancestor provider for key via composed events; returns unsubscribe function. | Function
+    el.createTask(name, runnerFn, depsFn?) | Creates an abortable async task stored on props with { status, pending, ready, error, data, run, cancel }. | Object
+    el.openOverlay(elOrRef, opts?) | Opens a top-layer Popover (with fixed fallback) positioned with flip, clamp, offset, and anchor options. | boolean
+    el.closeOverlay(elOrRef) | Closes an open overlay managed by openOverlay() or data-overlay. | void
+    el.trapFocus(elOrRef, active?) | Traps Tab/Shift+Tab focus inside an element and restores focus on release. | Function
+    el.bindRoving(elOrRef, selector) | Enables cyclic Arrow/Home/End roving tabindex navigation across matching elements. | Function
+    el.internals | Native ElementInternals instance for data-form or closed DSD components. | ElementInternals \| null
+    el.form | Owning &lt;form&gt; element when associated via data-form. | HTMLFormElement \| null
+    el.validity | Native ValidityState from ElementInternals. | ValidityState \| null
+    el.validationMessage | Current constraint validation message string. | string
+    el.setFormValue(val, state?) | Submits a value (and optional restore state) to the owning &lt;form&gt; FormData. | void
+    el.setValidity(flags, msg?, anchor?) | Sets custom constraint validity flags and message via ElementInternals. | void
+    el.checkValidity() | Checks constraint validity without displaying browser UI. | boolean
+    el.reportValidity() | Checks constraint validity and reports invalid state to the user. | boolean
+    el.isHydrated | true when the instance hydrated an existing Declarative Shadow DOM tree in place. | boolean
+  </data-table>
+
+  <h3 id="api-lifecycle" style="font-size:1.1rem;font-weight:700;margin:2.25rem 0 1rem;">
+    Component Lifecycle &amp; Controller Hooks
   </h3>
 
   <!-- Lifecycle Table -->
   <data-table head="HOOK:code-accent | DESCRIPTION">
-    onMount() | Called after the component is connected and initial render has completed.
-    onUpdate(newProps, previousProps) | Called after setProps() updates an already-mounted component.
-    onDestroy() | Called when a mounted component is disconnected.
+    onHydrate() | Called when hydrating pre-rendered Declarative Shadow DOM (el.isHydrated === true) without replacing existing nodes.
+    onMount() | Called after the component connects and initial render completes (FOUC stays hidden until fonts and images decode).
+    onUpdate(newProps, previousProps) | Called after each batched microtask render triggered by setProps().
+    onDestroy() | Called on disconnect; aborts abortSignal and tears down controllers, streams, tasks, overlays, and context links.
+    onFormAssociated(form) | Called on data-form components when attached to or detached from a &lt;form&gt;.
+    onFormDisabled(disabled) | Called when the disabled state changes on a data-form component or its ancestor &lt;fieldset&gt;.
+    onFormReset() | Called when the owning &lt;form&gt; resets, after restoring the default form prop value.
+    onFormRestore(state, mode) | Called when the browser restores or autofills state for a data-form control.
+    ctrl.hostConnected(el) / hostUpdated(el, next, prev) / hostDisconnected(el) | Lifecycle callbacks invoked on controller objects registered via addController(ctrl).
   </data-table>
 
-  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
-    Template Syntax
+  <h3 id="api-syntax" style="font-size:1.1rem;font-weight:700;margin:2.25rem 0 1rem;">
+    Template Syntax &amp; Directives
   </h3>
 
   <!-- Syntax Table -->
   <data-table head="SYNTAX:code-accent | EXAMPLE:code-accent | DESCRIPTION">
-    data-spot | data-spot="name" | Evaluates the expression and writes the result as text content.
-    data-text | data-text="name + ' - ' + role" | Evaluates an expression and writes the result as text content.
-    :attr | :class="type" | Dynamically binds an HTML attribute or supported DOM property.
-    :class | :class="{ active: item.active }" | Accepts string, array, or { class: cond } object syntax while preserving base classes.
+    data-spot | data-spot="name" | Evaluates the expression and writes the result as XSS-safe textContent.
+    data-text | data-text="name + ' - ' + role" | Evaluates an expression and writes the result as XSS-safe textContent.
+    :attr | :src="avatar" | Dynamically binds an HTML attribute or supported DOM property.
+    :class | :class="{ active: item.active }" | Accepts string, array, or { class: cond } object syntax while preserving static classes.
     :style | :style="{ color, backgroundColor: bg }" | Accepts string or object syntax (camelCase, --custom-prop, auto-clears removed keys).
-    @event | @click="increment" | Calls a component method when the event occurs.
+    @event | @click="increment" | Calls a component method when the delegated event fires.
     @event.modifier | @keydown.enter="add" | Supports .prevent, .stop, .self, .once, and key filters (.enter, .escape, .tab, .space, .up, .down, .left, .right).
     @event="method(args)" | @click="remove(index)" | Calls a component method with evaluated arguments.
     data-if / data-else-if / data-else | data-if="items.length > 0" | Structurally mounts or unmounts conditional branches in place.
@@ -552,15 +616,33 @@
     data-for with index | data-for="(item, index) in items" | Renders an array exposing both item and index.
     data-key | data-key="item.id" | Reconciles data-for nodes in place by key, preserving state and focus.
     data-model | data-model.trim="draft" | Two-way binds form controls (text, textarea, select, checkbox, radio) with .trim, .number, and .lazy modifiers.
-    data-module | data-module="./widget.mjs" | Loads native ES module component methods (CSP-safe without unsafe-eval).
-    data-props | data-props="count, label" | Declares observed host attributes that trigger reactive setProps() updates on setAttribute/removeAttribute.
     data-ref | data-ref="input" | Creates a named DOM reference accessible through el.refs.
-    &lt;slot&gt; | &lt;slot name="actions"&gt; | Projects content supplied to the component's named slot.
-    &lt;script data-script&gt; | — | Defines component methods and lifecycle hooks.
+    data-props | data-props="open:boolean=false!reflect; ttl:number=5000" | Declares observed host attributes with optional types (boolean, number, string, json), defaults, and !reflect (untyped names use raw JSON/string parsing).
+    data-module | data-module="./widget.mjs" | Loads native ES module methods (strict CSP-safe without unsafe-eval).
+    data-helpers | data-helpers="./fmt.mjs" | Imports pure helper functions exposed directly inside template expressions.
+    data-styles | data-styles="./shared.css, ./theme.css" | Fetches and adopts external stylesheets into the component's closed Shadow Root.
+    data-events | data-events="changed, selected" | Declares emitted custom events for getSchema() and custom-elements.json manifest output.
+    data-debug | data-debug | Enables per-component mount, render, update, and destroy console diagnostics.
+    data-interval | data-interval="1000:onTick" | Runs a lifecycle-bound setInterval calling onTick every 1000ms.
+    data-resize | data-resize="onResize" | Subscribes onResize to a host ResizeObserver with automatic disconnect cleanup.
+    data-stream | data-stream="source:onMsg\|throttle:150" | Subscribes to a reactive stream prop with optional trailing throttle and dynamic re-binding.
+    data-static | data-static | Marks an element subtree opaque so TemplateEngine never overwrites its children or external transforms.
+    data-host | data-host="initScene" | Mounts an imperative { sync?, resize?, dispose? } adapter on the element (pairs with data-static).
+    data-provide | data-provide="theme:theme" | Provides a reactive context value across nested closed Shadow Roots.
+    data-consume | data-consume="theme:activeTheme" | Subscribes a local prop to the nearest ancestor data-provide value.
+    data-task | data-task="user:loadUser(id)" | Runs an abortable async method with { signal }, auto-canceling stale runs on arg change or disconnect.
+    data-overlay + data-open | data-overlay="top\|flip\|clamp\|offset:8\|anchor:btn" | Positions a top-layer Popover (with fixed fallback) toggled by data-open="expr".
+    data-live | data-live="polite\|assertive" | Sets ARIA live-region attributes (aria-live, aria-atomic) for screen-reader announcements.
+    data-focus-trap | data-focus-trap="open" | Traps Tab/Shift+Tab keyboard focus while truthy and restores prior focus when closed.
+    data-roving | data-roving="button" | Enables cyclic Arrow/Home/End roving tabindex across matching descendant controls.
+    data-form | data-form="value" | Enables Form-Associated Custom Element (ElementInternals) with FormData, required/minlength/maxlength/pattern validation, and reset/restore hooks.
+    &lt;slot&gt; | &lt;slot name="actions"&gt; | Projects light-DOM content into the component's closed Shadow Root.
+    &lt;style&gt; (shared sheets) | &lt;style&gt;...&lt;/style&gt; | Multiple &lt;style&gt; blocks merge into one shared constructable CSSStyleSheet cached per component class via adoptedStyleSheets.
+    &lt;script data-script&gt; | &lt;script data-script&gt; | Defines inline component methods and lifecycle hooks (or companion ./&lt;name&gt;.js).
   </data-table>
 
-  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
-    Component Context
+  <h3 id="api-context" style="font-size:1.1rem;font-weight:700;margin:2.25rem 0 1rem;">
+    Expression Scope &amp; Context Variables
   </h3>
 
   <!-- Context Table -->
@@ -572,16 +654,49 @@
     self | Template and event expressions | Alias for the current component.
     event | Event expressions | The current DOM event object.
     e | Event expressions | Short alias for the current DOM event object.
+    $event | Event expressions | Standard alias for the current DOM event object alongside event and e.
   </data-table>
 
-  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
+  <h3 id="api-tokens" style="font-size:1.1rem;font-weight:700;margin:2.25rem 0 1rem;">
+    Design Tokens (--te-*) &amp; Shadow Styling
+  </h3>
+
+  <p class="section-desc" style="margin:0 0 1rem;font-size:.9rem;">
+    Components run inside closed Shadow DOM with shared constructable
+    <code>adoptedStyleSheets</code> so component rules never leak out.
+    Expose styled hooks with <code>part="..."</code> for host
+    <code>::part()</code> selectors, and theme defaults from
+    <code>src/template-engine.css</code> by overriding
+    <code>--te-*</code> custom properties on the host or ancestor.
+  </p>
+
+  <!-- Design Tokens Table -->
+  <data-table head="TOKEN:code-accent | DEFAULT:code-type | PURPOSE">
+    --te-font | 'Space Grotesk', sans-serif | Base UI font stack
+    --te-mono | 'JetBrains Mono', monospace | Monospace code/metric font stack
+    --te-surface | #13161f | Primary card and panel surface
+    --te-surface-alt | #1a1f2e | Secondary or elevated surface
+    --te-border | #292d3a | Default divider and border color
+    --te-fg | #e4e6ed | Primary foreground text color
+    --te-fg-muted | #747b91 | Secondary muted label text color
+    --te-accent | #5b8af5 | Interactive accent and highlight color
+    --te-status-ok | #65d68b | Healthy / success status indicator
+    --te-status-warn | #f5b942 | Warning / degraded status indicator
+    --te-status-down | #ef6b73 | Error / down status indicator
+    --te-radius | 8px | Default component border radius
+    --te-pad | 12px | Default component inner spacing
+  </data-table>
+
+  <h3 id="api-examples" style="font-size:1.1rem;font-weight:700;margin:2.25rem 0 1rem;">
     Props
   </h3>
 
   <p class="section-desc" style="margin-bottom:1rem;">
     Props can be supplied through <code>TemplateEngine.create()</code>,
-    <code>setProps()</code>, or component attributes. Attribute values are
-    parsed as JSON when possible and otherwise remain strings.
+    <code>setProps()</code>, or component attributes. Declare typed
+    attributes via <code>data-props="open:boolean=false!reflect"</code>
+    to coerce values, set defaults, and reflect updates back to the host.
+    Untyped names parse as JSON when possible and otherwise remain strings.
   </p>
 
   <code-box>
@@ -625,6 +740,168 @@
       count: nextCount
     });
   }
+  </code-box>
+
+  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
+    Controllers, Context &amp; Async Tasks
+  </h3>
+
+  <p class="section-desc" style="margin-bottom:1rem;">
+    Use lifecycle-bound helpers inside <code>onMount()</code> so timers,
+    context subscriptions across closed Shadow Roots, and abortable fetches
+    clean up automatically on disconnect.
+  </p>
+
+  <code-box>
+  function onMount() {
+    this.provideContext('theme', 'dark');
+
+    this.useInterval(5000, () => {
+      this.setProps({ tick: Date.now() });
+    });
+
+    this.consumeContext('theme', (theme) => {
+      this.setProps({ activeTheme: theme });
+    });
+
+    this.createTask(
+      'user',
+      async (id, { signal }) => {
+        const res = await fetch('/api/users/' + id, {
+          signal
+        });
+        return res.json();
+      },
+      () => [this.getProps().userId]
+    );
+  }
+  </code-box>
+
+  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
+    Imperative Host Bridge (data-static + data-host)
+  </h3>
+
+  <p class="section-desc" style="margin-bottom:1rem;">
+    Keep 60fps render loops (WebGL, canvas, charts) outside DOM
+    reconciliation by marking the container <code>data-static</code> and
+    mounting an imperative adapter with <code>data-host</code>.
+  </p>
+
+  <html-box>
+    <div data-static="true" data-host="initScene">
+      <canvas data-ref="canvas"></canvas>
+    </div>
+  </html-box>
+
+  <code-box>
+  function initScene(el) {
+    const canvas = el.querySelector('canvas');
+    const ctx = canvas.getContext('2d');
+
+    return {
+      sync(props) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = props.color || '#5b8af5';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      },
+      resize(rect) {
+        canvas.width = Math.max(1, rect.width);
+        canvas.height = Math.max(1, rect.height);
+      },
+      dispose() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+    };
+  }
+  </code-box>
+
+  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
+    Form-Associated Elements (data-form)
+  </h3>
+
+  <p class="section-desc" style="margin-bottom:1rem;">
+    Adding <code>data-form="value"</code> integrates a component directly
+    with native <code>FormData</code>, constraint validation, and form
+    reset/disabled callbacks via <code>ElementInternals</code>.
+  </p>
+
+  <code-box>
+  function onInput(event) {
+    const val = event.target.value;
+    this.setProps({ value: val });
+    this.setFormValue(val);
+
+    if (!val.trim()) {
+      this.setValidity(
+        { valueMissing: true },
+        'Field is required.'
+      );
+    } else {
+      this.setValidity({});
+    }
+  }
+
+  function onFormDisabled(disabled) {
+    this.setProps({ disabled });
+  }
+
+  function onFormReset() {
+    this.setFormValue('');
+    this.setValidity({});
+  }
+  </code-box>
+
+  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
+    SSR &amp; Declarative Shadow DOM Hydration
+  </h3>
+
+  <p class="section-desc" style="margin-bottom:1rem;">
+    Pre-render closed or open Declarative Shadow DOM markup on the server
+    with <code>renderToDSD()</code> from <code>tools/ssr.mjs</code>.
+    TemplateEngine detects the existing shadow root and hydrates nodes in
+    place without calling <code>attachShadow()</code>.
+  </p>
+
+  <code-box>
+  import { renderToDSD } from './tools/ssr.mjs';
+
+  const html = renderToDSD(
+    templateMarkup,
+    { title: 'Live' },
+    { mode: 'closed' }
+  );
+
+  // Inside component script:
+  function onHydrate() {
+    if (this.isHydrated) {
+      console.log('Hydrated existing DSD root');
+    }
+  }
+  </code-box>
+
+  <h3 style="font-size:1.1rem;font-weight:700;margin:2rem 0 1rem;">
+    Schema, Manifest &amp; Diagnostics
+  </h3>
+
+  <p class="section-desc" style="margin-bottom:1rem;">
+    Register templates programmatically, inspect component schemas or the
+    Custom Elements Manifest JSON, and wire optional lifecycle telemetry.
+  </p>
+
+  <code-box>
+  await TemplateEngine.register('status-pill', markup);
+
+  const schema = TemplateEngine.getSchema('profile-card');
+  const manifest = TemplateEngine.getManifest();
+
+  TemplateEngine.setDiagnostics({
+    onRender(name, ms) {
+      console.debug(name, ms + 'ms');
+    },
+    onError(name, error) {
+      console.error(name, error);
+    }
+  });
   </code-box>
 </section>
 
