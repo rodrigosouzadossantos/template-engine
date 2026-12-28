@@ -43,9 +43,11 @@ to a component proxy.
 │   ├── package.json             # Tooling scripts & dependencies
 │   ├── server.mjs               # Node.js AOT memory-cached server
 │   ├── server.py                # Python 3 AOT memory-cached server
+│   ├── manifest.mjs             # Custom Elements Manifest generator
 │   └── start.sh                 # Launcher (Node or Python fallback)
 │
 ├── docs/adr/                    # Architecture Decision Records
+├── custom-elements.json         # Generated component manifest
 ├── biome.json                   # Biome formatter & linter config
 └── .gitignore                   # Excludes dist/, node_modules/, .env
 ```
@@ -151,9 +153,76 @@ method definitions via:
   Two-way binds `<input>` (text, checkbox, radio), `<textarea>`, and
   `<select>` controls to a component prop (`setProps({ [prop]: val })`),
   supporting `.trim`, `.number`, and `.lazy` modifiers.
-- `data-props="prop1, prop2"`: Declares observed HTML attributes on
-  `<template>` via `observedAttributes` so `setAttribute` /
-  `removeAttribute` on the host reactively triggers `setProps()`.
+- `data-props="prop1, prop2"` or typed
+  `data-props="open:boolean=false!reflect; ttl:number=5000"`:
+  Declares observed HTML attributes on `<template>` via
+  `observedAttributes`. Supports `boolean`, `number`, `string`,
+  `json` (`object`/`array`), defaults, and `!reflect` back to host
+  attributes. Untyped names preserve raw JSON/string parsing.
+- `data-interval="1000:onTick"`: Auto-cleaned `setInterval`
+  controller bound to component lifecycle.
+- `data-resize="onResize"`: Auto-cleaned `ResizeObserver` on the
+  host element.
+- `data-stream="sourceExpr:onEvent|throttle:150"`: Subscribes to
+  an observable/callback/EventTarget source with optional trailing
+  throttle and auto-unsubscribe on disconnect.
+- `data-static`: Marks an element and its subtree as opaque so TE
+  never reconciles or overwrites its text, children, or external
+  `style.transform` updates.
+- `data-host="factoryMethod"`: Mounts an imperative engine adapter
+  returning `{ sync?, resize?, dispose? }` on the element (pairs
+  naturally with `data-static` for WebGL/canvas/charts).
+- `data-provide="key:expr"` / `data-consume="key:prop"`: Propagates
+  reactive context across nested closed Shadow DOM boundaries via
+  composed `te-context-request` events with auto-unsubscribe.
+- `data-task="prop:method(arg1, arg2)"`: Runs an async method with
+  `{ signal }`, exposes `{ status, pending, ready, error, data,
+  run, cancel }`, cancels stale runs on arg change, and aborts on
+  disconnect.
+- `data-overlay="top|flip|clamp|offset:8|anchor:ref"` +
+  `data-open="expr"`: Top-layer Popover positioning with viewport
+  flip/clamp and fixed fallback; closes automatically on disconnect.
+- `data-live="polite|assertive"`, `data-focus-trap="expr"`,
+  `data-roving="selector"`: Declarative A11y helpers for live
+  regions, Tab/Shift+Tab trapping with focus restore, and cyclic
+  Arrow/Home/End roving tabindex.
+- `data-events="changed, selected"` / `data-debug`: Declares events
+  for component schema/manifest generation and enables per-component
+  lifecycle/render debug logging.
+- Multiple `<style>` tags in one `<template>` are merged into one
+  shared `CSSStyleSheet` cached per component class and adopted via
+  `shadowRoot.adoptedStyleSheets`. Default `--te-*` design tokens
+  live on `:host` in `src/template-engine.css`.
+
+### JS Interface (Component & Singleton)
+
+Component instance methods (also available on `this` inside
+component scripts):
+
+- `abortSignal`: Lazily created `AbortSignal`, aborted on destroy.
+- `addController(ctrl)`: Hooks `{ hostConnected, hostUpdated,
+  hostDisconnected }` into component lifecycle.
+- `useInterval(ms, fn)`, `useResize(targetOrFn, fn?)`,
+  `useStream(source, fn, { throttleMs, event })`,
+  `useListener(target, type, fn, opts?)`.
+- `mountHost(elOrRef, { mount, sync?, resize?, dispose? })`.
+- `provideContext(key, val)`, `updateContext(key, val)`,
+  `consumeContext(key, cb)`.
+- `createTask(name, runnerFn, depsFn?)`.
+- `openOverlay(elOrRef, opts)`, `closeOverlay(elOrRef)`.
+- `trapFocus(elOrRef, active)`, `bindRoving(elOrRef, selector)`.
+
+`window.TemplateEngine` singleton additions:
+
+- `register(name, templateOrHtml)`: Registers a `<template>` node
+  or HTML string programmatically.
+- `getSchema(name)`: Returns cloned component schema metadata
+  (`props`, `events`, `provides`, `consumes`, `parts`, `cssVars`,
+  `methods`, `stylesheets`).
+- `getManifest()`: Returns a Custom Elements Manifest v1.0.0 JSON
+  object for all registered components.
+- `setDiagnostics(hooks | null)`: Registers `{ onMount, onRender,
+  onUpdate, onDestroy, onError }` hooks (zero cost when `null`).
 
 ### Lifecycle & Methods
 
@@ -266,6 +335,10 @@ npm --prefix tools run check:fast
 # Format src/template-engine.js via Biome
 npm --prefix tools run fmt
 
+# Regenerate custom-elements.json from examples/*.html
+npm --prefix tools run manifest
+node tools/manifest.mjs --check
+
 # Selective checks directly via Bash
 bash tools/check.sh --only=lint,fmt,test
 
@@ -287,3 +360,43 @@ bash tools/commit.sh --check -m "feat(scope): summary" -- f1 f2
   Access to `__proto__`, `prototype`, and `constructor` is blocked,
   and invalid expressions log a `TemplateEngineExpressionError`
   warning.
+- **Diagnostics:** Call `TemplateEngine.setDiagnostics(hooks)` or
+  add `data-debug` on `<template>` to observe mount, render, update,
+  destroy, and error hooks with timing.
+
+---
+
+## Boundaries & What Is Still Missing
+
+### Intentionally Outside TE
+
+- **Light-DOM child adapters:** Explicitly excluded to keep closed
+  Shadow DOM encapsulation and prevent global CSS collisions.
+- **60fps render loops & GPU engines:** Three.js meshes, shaders,
+  raycasting, GPU resource pools, charting engines, and per-frame
+  coordinate writes belong in imperative modules bridged through
+  `data-host` / `data-static`.
+
+### Not Yet Implemented
+
+- **SSR / Declarative Shadow DOM hydration:** Client-side runtime
+  only; no server-rendered template hydration pass yet.
+- **Form-associated custom elements:** No `ElementInternals` form
+  value, validity, or reset integration yet.
+- **TypeScript `.d.ts` generation:** `custom-elements.json` is
+  emitted, but `.d.ts` typings are not generated from it yet.
+- **Nested-loop directive coverage:** `data-overlay` and
+  `data-focus-trap` currently scan top-level template bindings only
+  (not inside `data-for` or `data-if` branches).
+- **Dynamic `data-stream` re-binding:** Changing the stream object
+  prop after mount does not yet re-subscribe automatically.
+- **Auto-loading inside closed Shadow Roots:** `MutationObserver`
+  watches `document.body` only, so nested custom elements inside
+  another component's closed Shadow Root must be pre-registered.
+- **Shared template-engine CSS tokens adoption in examples:** Base
+  `--te-*` tokens are defined on `:host`, while existing example
+  templates still carry hardcoded hex values.
+- **CI manifest drift check:** `node tools/manifest.mjs --check`
+  is available locally but not yet wired into
+  `.github/workflows/ci.yml`.
+- **Animation / FLIP transitions & DevTools panel:** Not built yet.
