@@ -1,6 +1,6 @@
 {
   "name": "template-engine-demo",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "private": true,
   "description": "An ultra-lightweight zero-dependency reactive Web Components framework.",
   "keywords": [
