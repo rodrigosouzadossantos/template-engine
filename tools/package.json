@@ -21,6 +21,7 @@
     "clean": "node clean.js",
     "commit": "bash commit.sh",
     "fmt": "biome format --write ../src/template-engine.js",
+    "manifest": "node manifest.mjs",
     "postinstall": "npx sort-package-json",
     "start": "node server.mjs",
     "test": "node --test ../tests/template-engine.test.mjs"
