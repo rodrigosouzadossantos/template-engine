@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   chromium,
 } from "../tools/node_modules/playwright/index.mjs";
+import { renderToDSD } from "../tools/ssr.mjs";
 
 const __dirname = path.dirname(
   fileURLToPath(import.meta.url),
@@ -2421,6 +2422,234 @@ describe("TemplateEngine browser regressions", () => {
         });
       } finally {
         fixtures.delete("stream-swap.html");
+      }
+    },
+  );
+
+  it(
+    "supports ElementInternals form-associated elements",
+    async () => {
+      fixtures.set(
+        "te-input.html",
+        `<template
+          data-component="te-input"
+          data-form="value"
+          data-props="value:string=; disabled:boolean=false"
+        >
+          <input
+            type="text"
+            data-model="value"
+            :disabled="disabled"
+          />
+          <script data-script>
+            function onFormReset() {
+              this.resetCount = (this.resetCount || 0) + 1;
+            }
+            function onFormDisabled(flag) {
+              this.disabledFlag = flag;
+            }
+          </script>
+        </template>`,
+      );
+      try {
+        await withPage(
+          `<form id="f">
+            <fieldset id="fs">
+              <te-input
+                id="u"
+                name="username"
+                required
+                minlength="3"
+                value="ab"
+              ></te-input>
+            </fieldset>
+          </form>`,
+          async (page) => {
+            await page.waitForFunction(() => {
+              const el = document.querySelector("#u");
+              return el && el.style.visibility !== "hidden";
+            });
+            const res = await page.evaluate(async () => {
+              const form = document.querySelector("#f");
+              const fs = document.querySelector("#fs");
+              const el = document.querySelector("#u");
+
+              const tooShort = {
+                valid: form.checkValidity(),
+                flag: el.validity.tooShort,
+              };
+
+              el.setProps({ value: "" });
+              await Promise.resolve();
+              const missing = {
+                valid: form.checkValidity(),
+                flag: el.validity.valueMissing,
+                data: new FormData(form).get("username"),
+              };
+
+              el.setProps({ value: "alice" });
+              await Promise.resolve();
+              const valid = {
+                valid: form.checkValidity(),
+                data: new FormData(form).get("username"),
+              };
+
+              el.setValidity(
+                { customError: true },
+                "taken",
+              );
+              const custom = {
+                valid: el.checkValidity(),
+                msg: el.validationMessage,
+              };
+
+              fs.disabled = true;
+              const disabledFlag = el.disabledFlag;
+              fs.disabled = false;
+
+              form.reset();
+              await Promise.resolve();
+              const afterReset = {
+                value: el.getProps().value,
+                resetCount: el.resetCount,
+                valid: el.checkValidity(),
+                data: new FormData(form).get("username"),
+              };
+
+              return {
+                tooShort,
+                missing,
+                valid,
+                custom,
+                disabledFlag,
+                afterReset,
+              };
+            });
+            assert.equal(res.tooShort.valid, false);
+            assert.equal(res.tooShort.flag, true);
+            assert.equal(res.missing.valid, false);
+            assert.equal(res.missing.flag, true);
+            assert.equal(res.valid.valid, true);
+            assert.equal(res.valid.data, "alice");
+            assert.equal(res.custom.valid, false);
+            assert.equal(res.custom.msg, "taken");
+            assert.equal(res.disabledFlag, true);
+            assert.equal(res.afterReset.value, "ab");
+            assert.equal(res.afterReset.resetCount, 1);
+            assert.equal(res.afterReset.data, "ab");
+          },
+        );
+      } finally {
+        fixtures.delete("te-input.html");
+      }
+    },
+  );
+
+  it(
+    "hydrates closed and open Declarative Shadow DOM",
+    async () => {
+      const tpl = `<template
+        data-component="dsd-card"
+        data-props="title:string; count:number=0"
+      >
+        <style>.t { color: var(--te-fg); }</style>
+        <span class="t" data-spot="title"></span>
+        <span class="c" data-spot="count"></span>
+        <button class="inc" @click="inc()">+</button>
+        <script data-script>
+          function onHydrate() {
+            this.hydratedCount =
+              (this.hydratedCount || 0) + 1;
+            this.initialNode =
+              this._shadow.querySelector(".t");
+          }
+          function inc() {
+            const cur = this.getProps().count || 0;
+            this.setProps({ count: cur + 1 });
+          }
+        </script>
+      </template>`;
+
+      fixtures.set("dsd-card.html", tpl);
+
+      const closedHost = renderToDSD(
+        tpl,
+        { title: "From SSR", count: 7 },
+        { mode: "closed" },
+      );
+      const openHost = renderToDSD(
+        tpl,
+        { title: "Open SSR", count: 3 },
+        { mode: "open" },
+      );
+
+      try {
+        await withPage(
+          `<div id="wrap">${closedHost}${openHost}</div>`,
+          async (page) => {
+            await page.waitForFunction(() => {
+              const els = [
+                ...document.querySelectorAll("dsd-card"),
+              ];
+              return (
+                els.length === 2
+                && els.every((el) => el.hydratedCount === 1)
+              );
+            });
+            const res = await page.evaluate(async () => {
+              const [closedEl, openEl] =
+                document.querySelectorAll("dsd-card");
+
+              const closedBefore =
+                closedEl._shadow.querySelector(".t");
+              const openBefore =
+                openEl.shadowRoot.querySelector(".t");
+
+              closedEl._shadow
+                .querySelector(".inc")
+                .click();
+              await Promise.resolve();
+
+              closedEl.setProps({ title: "Updated" });
+              await Promise.resolve();
+
+              return {
+                closedHydrated: closedEl.isHydrated,
+                openHydrated: openEl.isHydrated,
+                closedNullPublic:
+                  closedEl.shadowRoot === null,
+                openHasPublic:
+                  openEl.shadowRoot !== null,
+                preservedClosedNode:
+                  closedEl.initialNode === closedBefore,
+                preservedOpenNode:
+                  openEl.initialNode === openBefore,
+                closedTitle: closedBefore.textContent,
+                closedCount:
+                  closedEl._shadow.querySelector(".c")
+                    .textContent,
+                openTitle: openBefore.textContent,
+                openCount:
+                  openEl._shadow.querySelector(".c")
+                    .textContent,
+                hydratedRuns: closedEl.hydratedCount,
+              };
+            });
+            assert.equal(res.closedHydrated, true);
+            assert.equal(res.openHydrated, true);
+            assert.equal(res.closedNullPublic, true);
+            assert.equal(res.openHasPublic, true);
+            assert.equal(res.preservedClosedNode, true);
+            assert.equal(res.preservedOpenNode, true);
+            assert.equal(res.closedTitle, "Updated");
+            assert.equal(res.closedCount, "8");
+            assert.equal(res.openTitle, "Open SSR");
+            assert.equal(res.openCount, "3");
+            assert.equal(res.hydratedRuns, 1);
+          },
+        );
+      } finally {
+        fixtures.delete("dsd-card.html");
       }
     },
   );
