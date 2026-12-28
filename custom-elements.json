@@ -13,7 +13,17 @@
           "attributes": [],
           "events": [],
           "cssParts": [],
-          "cssProperties": [],
+          "cssProperties": [
+            {
+              "name": "--te-status-ok"
+            },
+            {
+              "name": "--te-status-down"
+            },
+            {
+              "name": "--te-status-warn"
+            }
+          ],
           "members": [
             {
               "kind": "method",
@@ -44,7 +54,11 @@
           "attributes": [],
           "events": [],
           "cssParts": [],
-          "cssProperties": [],
+          "cssProperties": [
+            {
+              "name": "--te-accent"
+            }
+          ],
           "members": []
         }
       ],
@@ -142,7 +156,14 @@
           ],
           "events": [],
           "cssParts": [],
-          "cssProperties": [],
+          "cssProperties": [
+            {
+              "name": "--te-border"
+            },
+            {
+              "name": "--te-surface"
+            }
+          ],
           "members": []
         }
       ],
@@ -233,7 +254,17 @@
           "attributes": [],
           "events": [],
           "cssParts": [],
-          "cssProperties": [],
+          "cssProperties": [
+            {
+              "name": "--te-border"
+            },
+            {
+              "name": "--te-surface"
+            },
+            {
+              "name": "--te-fg"
+            }
+          ],
           "members": []
         }
       ],
@@ -290,7 +321,26 @@
           ],
           "events": [],
           "cssParts": [],
-          "cssProperties": [],
+          "cssProperties": [
+            {
+              "name": "--te-border"
+            },
+            {
+              "name": "--te-surface"
+            },
+            {
+              "name": "--te-fg-muted"
+            },
+            {
+              "name": "--te-fg"
+            },
+            {
+              "name": "--te-status-ok"
+            },
+            {
+              "name": "--te-status-down"
+            }
+          ],
           "members": [
             {
               "kind": "method",
@@ -321,7 +371,17 @@
           "attributes": [],
           "events": [],
           "cssParts": [],
-          "cssProperties": [],
+          "cssProperties": [
+            {
+              "name": "--te-border"
+            },
+            {
+              "name": "--te-surface"
+            },
+            {
+              "name": "--te-fg"
+            }
+          ],
           "members": [
             {
               "kind": "method",
@@ -364,7 +424,14 @@
           "attributes": [],
           "events": [],
           "cssParts": [],
-          "cssProperties": [],
+          "cssProperties": [
+            {
+              "name": "--te-surface"
+            },
+            {
+              "name": "--te-fg"
+            }
+          ],
           "members": [
             {
               "kind": "method",

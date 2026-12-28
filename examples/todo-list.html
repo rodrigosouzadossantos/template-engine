@@ -6,9 +6,9 @@
     }
 
     .todo {
-      border: 1px solid #292d3a;
+      border: 1px solid var(--te-border, #292d3a);
       border-radius: 9px;
-      background: #13161f;
+      background: var(--te-surface, #13161f);
       padding: 1rem;
     }
 
@@ -25,7 +25,7 @@
       border-radius: 6px;
       padding: .6rem .7rem;
       background: #0b0d13;
-      color: #e4e6ed;
+      color: var(--te-fg, #e4e6ed);
       outline: none;
     }*/
 
@@ -78,7 +78,7 @@ input[type="checkbox"] {
   flex: 1 1 auto;
   min-width: 0;
   font-size: 0.85rem;
-  color: #e4e6ed;
+  color: var(--te-fg, #e4e6ed);
 }
 
 input[type="text"] {
@@ -88,7 +88,7 @@ input[type="text"] {
   border-radius: 6px;
   padding: .6rem .7rem;
   background: #0b0d13;
-  color: #e4e6ed;
+  color: var(--te-fg, #e4e6ed);
   outline: none;
 }
 

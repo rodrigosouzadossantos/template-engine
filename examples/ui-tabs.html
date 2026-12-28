@@ -9,7 +9,7 @@
       display: flex;
       flex-direction: column;
       width: 100%;
-      background: #13161f;
+      background: var(--te-surface, #13161f);
       border: 1px solid #202330;
       border-radius: 8px;
       overflow: hidden;
@@ -41,13 +41,13 @@
     }
 
     .tab-btn:hover {
-      color: #e4e6ed;
+      color: var(--te-fg, #e4e6ed);
       background: rgba(255,255,255,.025);
     }
 
     .tab-btn.active {
       color: #f0a030;
-      background: #13161f;
+      background: var(--te-surface, #13161f);
       border-bottom-color: #f0a030;
     }
 

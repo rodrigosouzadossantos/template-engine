@@ -385,18 +385,4 @@ bash tools/commit.sh --check -m "feat(scope): summary" -- f1 f2
   value, validity, or reset integration yet.
 - **TypeScript `.d.ts` generation:** `custom-elements.json` is
   emitted, but `.d.ts` typings are not generated from it yet.
-- **Nested-loop directive coverage:** `data-overlay` and
-  `data-focus-trap` currently scan top-level template bindings only
-  (not inside `data-for` or `data-if` branches).
-- **Dynamic `data-stream` re-binding:** Changing the stream object
-  prop after mount does not yet re-subscribe automatically.
-- **Auto-loading inside closed Shadow Roots:** `MutationObserver`
-  watches `document.body` only, so nested custom elements inside
-  another component's closed Shadow Root must be pre-registered.
-- **Shared template-engine CSS tokens adoption in examples:** Base
-  `--te-*` tokens are defined on `:host`, while existing example
-  templates still carry hardcoded hex values.
-- **CI manifest drift check:** `node tools/manifest.mjs --check`
-  is available locally but not yet wired into
-  `.github/workflows/ci.yml`.
 - **Animation / FLIP transitions & DevTools panel:** Not built yet.
