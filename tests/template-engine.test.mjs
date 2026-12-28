@@ -2653,4 +2653,113 @@ describe("TemplateEngine browser regressions", () => {
       }
     },
   );
+
+  it(
+    "renders demo/index.html API reference tables cleanly",
+    async () => {
+      const page = await browser.newPage();
+      const errors = [];
+      const local404 = [];
+      page.on("pageerror", (err) => errors.push(err));
+      page.on("response", (res) => {
+        if (
+          res.status() === 404
+          && res.url().startsWith(baseUrl)
+        ) {
+          local404.push(res.url());
+        }
+      });
+      await page.route(
+        /^https?:\/\/(?!127\.0\.0\.1)/,
+        (route) => route.abort(),
+      );
+
+      try {
+        await page.goto(`${baseUrl}/index.html`);
+        await page.waitForFunction(() => {
+          const tables = document.querySelectorAll(
+            "#api data-table",
+          );
+          if (tables.length < 6) return false;
+          return [...tables].every((t) => {
+            const rows = t._shadow?.querySelectorAll(
+              "tbody tr",
+            );
+            return rows && rows.length > 0;
+          });
+        });
+
+        const report = await page.evaluate(() => {
+          const tables = [
+            ...document.querySelectorAll("#api data-table"),
+          ];
+          const mismatches = [];
+          const badCells = [];
+          const texts = [];
+
+          for (const t of tables) {
+            const thCount =
+              t._shadow.querySelectorAll("thead th").length;
+            const rows =
+              t._shadow.querySelectorAll("tbody tr");
+            for (const row of rows) {
+              const cells = row.querySelectorAll("td");
+              if (cells.length !== thCount) {
+                mismatches.push(
+                  `${cells.length}!=${thCount}`,
+                );
+              }
+              for (const cell of cells) {
+                const txt = cell.textContent || "";
+                texts.push(txt);
+                if (
+                  txt.includes("&lt;")
+                  || txt.includes("&gt;")
+                  || txt.includes("\\|")
+                ) {
+                  badCells.push(txt);
+                }
+              }
+            }
+          }
+
+          return {
+            tableCount: tables.length,
+            mismatches,
+            badCells,
+            joined: texts.join("\n"),
+          };
+        });
+
+        assert.equal(errors.length, 0, `${errors}`);
+        assert.deepEqual(local404, []);
+        assert.equal(report.tableCount, 6);
+        assert.deepEqual(report.mismatches, []);
+        assert.deepEqual(report.badCells, []);
+
+        const expected = [
+          "TemplateEngine.register",
+          "TemplateEngine.getManifest",
+          "TemplateEngine.setDiagnostics",
+          "el.mountHost",
+          "el.createTask",
+          "el.setFormValue",
+          "onHydrate()",
+          'data-stream="source:onMsg|throttle:150"',
+          'data-overlay="top|flip|clamp|offset:8|anchor:btn"',
+          "data-form",
+          "<slot>",
+          "--te-accent",
+        ];
+        for (const token of expected) {
+          assert.ok(
+            report.joined.includes(token),
+            `Missing API doc entry: ${token}`,
+          );
+        }
+      } finally {
+        await page.close();
+      }
+    },
+  );
 });
