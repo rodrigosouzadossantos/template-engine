@@ -158,7 +158,7 @@ describe("TemplateEngine browser regressions", () => {
   async function waitReady(page, selector) {
     await page.waitForFunction((sel) => {
       const el = document.querySelector(sel);
-      if (!el?._shadow) return false;
+      if (!el?._container) return false;
       return el.style.visibility !== "hidden";
     }, selector);
   }
@@ -1677,7 +1677,9 @@ describe("TemplateEngine browser regressions", () => {
             return (
               els.length === 2
               && els.every(
-                (el) => el.style.visibility !== "hidden",
+                (el) =>
+                  Boolean(el._container)
+                  && el.style.visibility !== "hidden",
               )
             );
           });
@@ -1729,10 +1731,7 @@ describe("TemplateEngine browser regressions", () => {
         await withPage(
           "<typed-props></typed-props>",
           async (page) => {
-            await page.waitForFunction(() => {
-            const el = document.querySelector("typed-props");
-            return el && el.style.visibility !== "hidden";
-          });
+            await waitReady(page, "typed-props");
           const res = await page.evaluate(async () => {
             const el = document.querySelector("typed-props");
             const init = el.getProps();
@@ -2039,10 +2038,7 @@ describe("TemplateEngine browser regressions", () => {
         await withPage(
           '<task-demo itemId="init"></task-demo>',
           async (page) => {
-            await page.waitForFunction(() => {
-            const el = document.querySelector("task-demo");
-            return el && el.style.visibility !== "hidden";
-          });
+            await waitReady(page, "task-demo");
           const res = await page.evaluate(async () => {
             const el = document.querySelector("task-demo");
             el.aborted = 0;
@@ -2099,10 +2095,7 @@ describe("TemplateEngine browser regressions", () => {
         await withPage(
           '<a11y-demo notice="ready"></a11y-demo>',
           async (page) => {
-            await page.waitForFunction(() => {
-            const el = document.querySelector("a11y-demo");
-            return el && el.style.visibility !== "hidden";
-          });
+            await waitReady(page, "a11y-demo");
           const res = await page.evaluate(async () => {
             const el = document.querySelector("a11y-demo");
             const s = el._shadow;
@@ -2291,11 +2284,7 @@ describe("TemplateEngine browser regressions", () => {
         await withPage(
           "<nested-a11y></nested-a11y>",
           async (page) => {
-            await page.waitForFunction(() => {
-              const el =
-                document.querySelector("nested-a11y");
-              return el && el.style.visibility !== "hidden";
-            });
+            await waitReady(page, "nested-a11y");
             const res = await page.evaluate(async () => {
               const el =
                 document.querySelector("nested-a11y");
@@ -2465,10 +2454,7 @@ describe("TemplateEngine browser regressions", () => {
             </fieldset>
           </form>`,
           async (page) => {
-            await page.waitForFunction(() => {
-              const el = document.querySelector("#u");
-              return el && el.style.visibility !== "hidden";
-            });
+            await waitReady(page, "#u");
             const res = await page.evaluate(async () => {
               const form = document.querySelector("#f");
               const fs = document.querySelector("#fs");
@@ -2758,6 +2744,149 @@ describe("TemplateEngine browser regressions", () => {
           );
         }
       } finally {
+        await page.close();
+      }
+    },
+  );
+
+  it(
+    "document.createElement after register() obeys spec",
+    async () => {
+      await withPage("", async (page) => {
+        const res = await page.evaluate(async () => {
+          const tpl =
+            '<template data-component="ctor-box">'
+            + '<p class="hi">Hi</p></template>';
+          await window.TemplateEngine.register(
+            "ctor-box",
+            tpl,
+          );
+          const el = document.createElement("ctor-box");
+          const attrsBefore = el.attributes.length;
+          const styleBefore = el.getAttribute("style");
+          document.body.appendChild(el);
+          const visOnConnect = el.style.visibility;
+
+          await new Promise((resolve) => {
+            const tick = () => {
+              if (
+                el._shadow?.querySelector(".hi")
+                && el.style.visibility === ""
+              ) {
+                resolve();
+              } else {
+                requestAnimationFrame(tick);
+              }
+            };
+            tick();
+          });
+
+          const text =
+            el._shadow.querySelector(".hi").textContent;
+          const visAfter = el.style.visibility;
+
+          el.remove();
+          document.body.appendChild(el);
+
+          await new Promise((resolve) => {
+            const tick = () => {
+              if (
+                el._shadow?.querySelector(".hi")
+                && el.style.visibility === ""
+              ) {
+                resolve();
+              } else {
+                requestAnimationFrame(tick);
+              }
+            };
+            tick();
+          });
+
+          return {
+            attrsBefore,
+            styleBefore,
+            visOnConnect,
+            text,
+            visAfter,
+            remountText:
+              el._shadow.querySelector(".hi").textContent,
+            remountVis: el.style.visibility,
+          };
+        });
+
+        assert.equal(res.attrsBefore, 0);
+        assert.equal(res.styleBefore, null);
+        assert.equal(res.visOnConnect, "hidden");
+        assert.equal(res.text, "Hi");
+        assert.equal(res.visAfter, "");
+        assert.equal(res.remountText, "Hi");
+        assert.equal(res.remountVis, "");
+      });
+    },
+  );
+
+  it(
+    "register() guards pre-existing tag from auto-load",
+    async () => {
+      fixtures.set(
+        "race-box.mjs",
+        'export function onMount() {'
+          + ' this.setProps({ msg: "from-module" }); }',
+      );
+      const html = [
+        "<race-box></race-box>",
+        "<script>",
+        "  window.TemplateEngine.register(",
+        '    "race-box",',
+        '    \'<template data-component="race-box" '
+          + 'data-module="./race-box.mjs">'
+          + '<span class="out" data-spot="msg">'
+          + "</span></template>',",
+        "  );",
+        "</script>",
+      ].join("\n");
+      fixtures.set("test-page.html", {
+        body: buildShellPage(html),
+        headers: {},
+      });
+
+      const page = await browser.newPage();
+      const errors = [];
+      const raceHtmlRequests = [];
+      page.on("pageerror", (err) => errors.push(err));
+      page.on("request", (req) => {
+        if (req.url().endsWith("/race-box.html")) {
+          raceHtmlRequests.push(req.url());
+        }
+      });
+
+      try {
+        await page.goto(`${baseUrl}/test-page.html`);
+        await page.waitForFunction(() => {
+          const el = document.querySelector("race-box");
+          const out = el?._shadow?.querySelector(".out");
+          return (
+            out?.textContent === "from-module"
+            && el.style.visibility === ""
+          );
+        });
+
+        const res = await page.evaluate(() => {
+          const el = document.querySelector("race-box");
+          return {
+            outText:
+              el._shadow.querySelector(".out").textContent,
+            visibility: el.style.visibility,
+          };
+        });
+
+        assert.equal(errors.length, 0, `${errors}`);
+        assert.deepEqual(raceHtmlRequests, []);
+        assert.equal(res.outText, "from-module");
+        assert.equal(res.visibility, "");
+      } finally {
+        fixtures.delete("race-box.mjs");
+        fixtures.delete("test-page.html");
         await page.close();
       }
     },
