@@ -134,6 +134,9 @@ function parseTemplate(fileName, html) {
   )
     .trim()
     .toLowerCase();
+  const formAssociated = /\bdata-form(?:\s*=|\s|$)/i.test(
+    openAttrs,
+  );
   return {
     kind: "javascript-module",
     path: `examples/${fileName}`,
@@ -143,6 +146,7 @@ function parseTemplate(fileName, html) {
         name: tagName,
         tagName,
         customElement: true,
+        ...(formAssociated ? { formAssociated: true } : {}),
         attributes: parseProps(
           extractAttr(openAttrs, "data-props"),
         ),
