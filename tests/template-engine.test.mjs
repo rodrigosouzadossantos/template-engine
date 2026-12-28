@@ -2222,4 +2222,206 @@ describe("TemplateEngine browser regressions", () => {
       }
     },
   );
+
+  it(
+    "auto-loads custom elements inside closed Shadow DOM",
+    async () => {
+      fixtures.set(
+        "auto-parent.html",
+        `<template data-component="auto-parent">
+          <auto-child msg="hello"></auto-child>
+        </template>`,
+      );
+      fixtures.set(
+        "auto-child.html",
+        `<template data-component="auto-child">
+          <span class="m" data-spot="msg"></span>
+        </template>`,
+      );
+      try {
+        await withPage(
+          "<auto-parent></auto-parent>",
+          async (page) => {
+            await page.waitForFunction(() => {
+              const p =
+                document.querySelector("auto-parent");
+              const c =
+                p?._shadow?.querySelector("auto-child");
+              return (
+                Boolean(c?._shadow)
+                && c.style.visibility !== "hidden"
+              );
+            });
+            const text = await page.evaluate(() => {
+              const p =
+                document.querySelector("auto-parent");
+              const c =
+                p._shadow.querySelector("auto-child");
+              return c._shadow.querySelector(".m")
+                .textContent;
+            });
+            assert.equal(text, "hello");
+          },
+        );
+      } finally {
+        fixtures.delete("auto-parent.html");
+        fixtures.delete("auto-child.html");
+      }
+    },
+  );
+
+  it(
+    "handles nested overlay and focus-trap in data-if",
+    async () => {
+      fixtures.set(
+        "nested-a11y.html",
+        `<template data-component="nested-a11y">
+          <div class="box" data-if="show">
+            <div class="trap" data-focus-trap="true">
+              <button id="nb1">First</button>
+              <button id="nb2">Last</button>
+            </div>
+            <div class="tip" data-overlay="top|clamp"
+              data-open="true">tip</div>
+          </div>
+        </template>`,
+      );
+      try {
+        await withPage(
+          "<nested-a11y></nested-a11y>",
+          async (page) => {
+            await page.waitForFunction(() => {
+              const el =
+                document.querySelector("nested-a11y");
+              return el && el.style.visibility !== "hidden";
+            });
+            const res = await page.evaluate(async () => {
+              const el =
+                document.querySelector("nested-a11y");
+              const s = el._shadow;
+              el.setProps({ show: true });
+              await Promise.resolve();
+              const tip = s.querySelector(".tip");
+              const tipOpen = tip.matches(":popover-open");
+              const nb1 = s.querySelector("#nb1");
+              const nb2 = s.querySelector("#nb2");
+              nb2.focus();
+              nb2.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                  key: "Tab",
+                  bubbles: true,
+                  cancelable: true,
+                }),
+              );
+              const wrapped = s.activeElement === nb1;
+              el.setProps({ show: false });
+              await Promise.resolve();
+              return {
+                tipOpen,
+                wrapped,
+                removed: !s.querySelector(".box"),
+                tipClosed: !tip.matches(":popover-open"),
+              };
+            });
+            assert.equal(res.tipOpen, true);
+            assert.equal(res.wrapped, true);
+            assert.equal(res.removed, true);
+            assert.equal(res.tipClosed, true);
+          },
+        );
+      } finally {
+        fixtures.delete("nested-a11y.html");
+      }
+    },
+  );
+
+  it(
+    "rebinds data-stream when source prop changes",
+    async () => {
+      fixtures.set(
+        "stream-swap.html",
+        `<template
+          data-component="stream-swap"
+          data-stream="stream:onMsg"
+        >
+          <span class="val" data-spot="val"></span>
+          <script data-script>
+            function onMsg(v) {
+              this.setProps({ val: v });
+            }
+          </script>
+        </template>`,
+      );
+      try {
+        await withPage("", async (page) => {
+          const res = await page.evaluate(async () => {
+            let emit1;
+            let emit2;
+            let unsub1 = 0;
+            let unsub2 = 0;
+            const s1 = {
+              subscribe(cb) {
+                emit1 = cb;
+                return () => {
+                  unsub1++;
+                };
+              },
+            };
+            const s2 = {
+              subscribe(cb) {
+                emit2 = cb;
+                return () => {
+                  unsub2++;
+                };
+              },
+            };
+            await window.TemplateEngine.register(
+              "stream-swap",
+              await (
+                await fetch("/stream-swap.html")
+              ).text(),
+            );
+            const el = window.TemplateEngine.create(
+              "stream-swap",
+              { props: { stream: s1, val: "" } },
+            );
+            document.body.appendChild(el);
+            await new Promise((resolve) => {
+              const check = () => {
+                if (
+                  el.style.visibility !== "hidden"
+                  && emit1
+                )
+                  resolve();
+                else setTimeout(check, 15);
+              };
+              check();
+            });
+            emit1("from-1");
+            await Promise.resolve();
+            const v1 = el.getProps().val;
+            el.setProps({ stream: s2 });
+            await new Promise((r) => setTimeout(r, 20));
+            const unsub1AfterSwap = unsub1;
+            emit2("from-2");
+            await Promise.resolve();
+            const v2 = el.getProps().val;
+            el.remove();
+            return {
+              v1,
+              v2,
+              unsub1AfterSwap,
+              unsub2,
+            };
+          });
+          assert.equal(res.v1, "from-1");
+          assert.equal(res.v2, "from-2");
+          assert.equal(res.unsub1AfterSwap, 1);
+          assert.equal(res.unsub2, 1);
+        });
+      } finally {
+        fixtures.delete("stream-swap.html");
+      }
+    },
+  );
 });
