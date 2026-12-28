@@ -28,6 +28,8 @@ jobs:
           cache-dependency-path: tools/package-lock.json
       - name: Install tooling dependencies
         run: npm --prefix tools ci
+      - name: Verify custom-elements.json is up to date
+        run: node tools/manifest.mjs --check
       - name: Build distribution bundle
         run: npm --prefix tools run build
 
