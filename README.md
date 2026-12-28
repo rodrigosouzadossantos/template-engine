@@ -44,6 +44,7 @@ to a component proxy.
 │   ├── server.mjs               # Node.js AOT memory-cached server
 │   ├── server.py                # Python 3 AOT memory-cached server
 │   ├── manifest.mjs             # Custom Elements Manifest generator
+│   ├── ssr.mjs                  # Declarative Shadow DOM SSR helper
 │   └── start.sh                 # Launcher (Node or Python fallback)
 │
 ├── docs/adr/                    # Architecture Decision Records
@@ -189,6 +190,19 @@ method definitions via:
 - `data-events="changed, selected"` / `data-debug`: Declares events
   for component schema/manifest generation and enables per-component
   lifecycle/render debug logging.
+- `data-form` / `data-form="propName"`: Enables native
+  Form-Associated Custom Elements via `ElementInternals` (defaults
+  to `"value"`). Submits through `FormData`, enforces `required`,
+  `minlength`, `maxlength`, and `pattern`, and wires
+  `onFormAssociated`, `onFormDisabled`, `onFormReset`, and
+  `onFormRestore`.
+- **Declarative Shadow DOM Hydration:** Pre-rendered
+  `<template shadowrootmode="closed|open">` hosts are detected via
+  `attachInternals().shadowRoot` (closed) or `this.shadowRoot`
+  (open). TE hydrates existing DOM nodes in place without calling
+  `attachShadow()`, skips hiding visibility, runs `onHydrate()`,
+  and exposes `el.isHydrated`. Use `renderToDSD()` from
+  `tools/ssr.mjs` for zero-dep SSR markup generation.
 - Multiple `<style>` tags in one `<template>` are merged into one
   shared `CSSStyleSheet` cached per component class and adopted via
   `shadowRoot.adoptedStyleSheets`. Default `--te-*` design tokens
@@ -211,6 +225,9 @@ component scripts):
 - `createTask(name, runnerFn, depsFn?)`.
 - `openOverlay(elOrRef, opts)`, `closeOverlay(elOrRef)`.
 - `trapFocus(elOrRef, active)`, `bindRoving(elOrRef, selector)`.
+- `internals`, `form`, `validity`, `validationMessage`,
+  `setFormValue(val, state?)`, `setValidity(flags, msg, anchor?)`,
+  `checkValidity()`, `reportValidity()`, `isHydrated`.
 
 `window.TemplateEngine` singleton additions:
 
@@ -379,10 +396,6 @@ bash tools/commit.sh --check -m "feat(scope): summary" -- f1 f2
 
 ### Not Yet Implemented
 
-- **SSR / Declarative Shadow DOM hydration:** Client-side runtime
-  only; no server-rendered template hydration pass yet.
-- **Form-associated custom elements:** No `ElementInternals` form
-  value, validity, or reset integration yet.
 - **TypeScript `.d.ts` generation:** `custom-elements.json` is
   emitted, but `.d.ts` typings are not generated from it yet.
 - **Animation / FLIP transitions & DevTools panel:** Not built yet.
