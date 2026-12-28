@@ -158,7 +158,7 @@ describe("TemplateEngine browser regressions", () => {
   async function waitReady(page, selector) {
     await page.waitForFunction((sel) => {
       const el = document.querySelector(sel);
-      if (!el?._shadow) return false;
+      if (!el?._container) return false;
       return el.style.visibility !== "hidden";
     }, selector);
   }
@@ -1677,7 +1677,9 @@ describe("TemplateEngine browser regressions", () => {
             return (
               els.length === 2
               && els.every(
-                (el) => el.style.visibility !== "hidden",
+                (el) =>
+                  Boolean(el._container)
+                  && el.style.visibility !== "hidden",
               )
             );
           });
@@ -1729,10 +1731,7 @@ describe("TemplateEngine browser regressions", () => {
         await withPage(
           "<typed-props></typed-props>",
           async (page) => {
-            await page.waitForFunction(() => {
-            const el = document.querySelector("typed-props");
-            return el && el.style.visibility !== "hidden";
-          });
+            await waitReady(page, "typed-props");
           const res = await page.evaluate(async () => {
             const el = document.querySelector("typed-props");
             const init = el.getProps();
@@ -2039,10 +2038,7 @@ describe("TemplateEngine browser regressions", () => {
         await withPage(
           '<task-demo itemId="init"></task-demo>',
           async (page) => {
-            await page.waitForFunction(() => {
-            const el = document.querySelector("task-demo");
-            return el && el.style.visibility !== "hidden";
-          });
+            await waitReady(page, "task-demo");
           const res = await page.evaluate(async () => {
             const el = document.querySelector("task-demo");
             el.aborted = 0;
@@ -2099,10 +2095,7 @@ describe("TemplateEngine browser regressions", () => {
         await withPage(
           '<a11y-demo notice="ready"></a11y-demo>',
           async (page) => {
-            await page.waitForFunction(() => {
-            const el = document.querySelector("a11y-demo");
-            return el && el.style.visibility !== "hidden";
-          });
+            await waitReady(page, "a11y-demo");
           const res = await page.evaluate(async () => {
             const el = document.querySelector("a11y-demo");
             const s = el._shadow;
@@ -2291,11 +2284,7 @@ describe("TemplateEngine browser regressions", () => {
         await withPage(
           "<nested-a11y></nested-a11y>",
           async (page) => {
-            await page.waitForFunction(() => {
-              const el =
-                document.querySelector("nested-a11y");
-              return el && el.style.visibility !== "hidden";
-            });
+            await waitReady(page, "nested-a11y");
             const res = await page.evaluate(async () => {
               const el =
                 document.querySelector("nested-a11y");
@@ -2465,10 +2454,7 @@ describe("TemplateEngine browser regressions", () => {
             </fieldset>
           </form>`,
           async (page) => {
-            await page.waitForFunction(() => {
-              const el = document.querySelector("#u");
-              return el && el.style.visibility !== "hidden";
-            });
+            await waitReady(page, "#u");
             const res = await page.evaluate(async () => {
               const form = document.querySelector("#f");
               const fs = document.querySelector("#fs");
