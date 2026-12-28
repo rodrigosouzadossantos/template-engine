@@ -1,0 +1,387 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "examples/alert-banner.html",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "alert-banner",
+          "tagName": "alert-banner",
+          "customElement": true,
+          "attributes": [],
+          "events": [],
+          "cssParts": [],
+          "cssProperties": [],
+          "members": [
+            {
+              "kind": "method",
+              "name": "dismiss"
+            }
+          ]
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "alert-banner",
+          "declaration": {
+            "name": "alert-banner"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "examples/app-drawer.html",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "app-drawer",
+          "tagName": "app-drawer",
+          "customElement": true,
+          "attributes": [],
+          "events": [],
+          "cssParts": [],
+          "cssProperties": [],
+          "members": []
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "app-drawer",
+          "declaration": {
+            "name": "app-drawer"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "examples/code-box.html",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "code-box",
+          "tagName": "code-box",
+          "customElement": true,
+          "attributes": [],
+          "events": [],
+          "cssParts": [],
+          "cssProperties": [],
+          "members": [
+            {
+              "kind": "method",
+              "name": "escapeHTML"
+            },
+            {
+              "kind": "method",
+              "name": "onMount"
+            },
+            {
+              "kind": "method",
+              "name": "highlightJS"
+            }
+          ]
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "code-box",
+          "declaration": {
+            "name": "code-box"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "examples/comp-card.html",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "comp-card",
+          "tagName": "comp-card",
+          "customElement": true,
+          "attributes": [],
+          "events": [],
+          "cssParts": [],
+          "cssProperties": [],
+          "members": []
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "comp-card",
+          "declaration": {
+            "name": "comp-card"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "examples/counter-widget.html",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "counter-widget",
+          "tagName": "counter-widget",
+          "customElement": true,
+          "attributes": [
+            {
+              "name": "count",
+              "type": {
+                "text": "any"
+              }
+            }
+          ],
+          "events": [],
+          "cssParts": [],
+          "cssProperties": [],
+          "members": []
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "counter-widget",
+          "declaration": {
+            "name": "counter-widget"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "examples/data-table.html",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "data-table",
+          "tagName": "data-table",
+          "customElement": true,
+          "attributes": [],
+          "events": [],
+          "cssParts": [],
+          "cssProperties": [],
+          "members": []
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "data-table",
+          "declaration": {
+            "name": "data-table"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "examples/html-box.html",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "html-box",
+          "tagName": "html-box",
+          "customElement": true,
+          "attributes": [],
+          "events": [],
+          "cssParts": [],
+          "cssProperties": [],
+          "members": [
+            {
+              "kind": "method",
+              "name": "onMount"
+            },
+            {
+              "kind": "method",
+              "name": "escapeHTML"
+            },
+            {
+              "kind": "method",
+              "name": "formatNode"
+            }
+          ]
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "html-box",
+          "declaration": {
+            "name": "html-box"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "examples/profile-card.html",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "profile-card",
+          "tagName": "profile-card",
+          "customElement": true,
+          "attributes": [],
+          "events": [],
+          "cssParts": [],
+          "cssProperties": [],
+          "members": []
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "profile-card",
+          "declaration": {
+            "name": "profile-card"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "examples/stat-card.html",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "stat-card",
+          "tagName": "stat-card",
+          "customElement": true,
+          "attributes": [
+            {
+              "name": "icon",
+              "type": {
+                "text": "any"
+              }
+            },
+            {
+              "name": "label",
+              "type": {
+                "text": "any"
+              }
+            },
+            {
+              "name": "value",
+              "type": {
+                "text": "any"
+              }
+            },
+            {
+              "name": "trend",
+              "type": {
+                "text": "any"
+              }
+            },
+            {
+              "name": "color",
+              "type": {
+                "text": "any"
+              }
+            }
+          ],
+          "events": [],
+          "cssParts": [],
+          "cssProperties": [],
+          "members": [
+            {
+              "kind": "method",
+              "name": "onMount"
+            }
+          ]
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "stat-card",
+          "declaration": {
+            "name": "stat-card"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "examples/todo-list.html",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "todo-list",
+          "tagName": "todo-list",
+          "customElement": true,
+          "attributes": [],
+          "events": [],
+          "cssParts": [],
+          "cssProperties": [],
+          "members": [
+            {
+              "kind": "method",
+              "name": "onMount"
+            },
+            {
+              "kind": "method",
+              "name": "add"
+            },
+            {
+              "kind": "method",
+              "name": "toggle"
+            },
+            {
+              "kind": "method",
+              "name": "remove"
+            }
+          ]
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "todo-list",
+          "declaration": {
+            "name": "todo-list"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "examples/ui-tabs.html",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "ui-tabs",
+          "tagName": "ui-tabs",
+          "customElement": true,
+          "attributes": [],
+          "events": [],
+          "cssParts": [],
+          "cssProperties": [],
+          "members": [
+            {
+              "kind": "method",
+              "name": "onMount"
+            }
+          ]
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "ui-tabs",
+          "declaration": {
+            "name": "ui-tabs"
+          }
+        }
+      ]
+    }
+  ]
+}

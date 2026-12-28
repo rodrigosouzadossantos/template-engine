@@ -109,6 +109,15 @@
       right: "ArrowRight",
     });
 
+    static #FOCUSABLE_SELECTOR = [
+      "a[href]",
+      "button:not([disabled])",
+      "input:not([disabled])",
+      "select:not([disabled])",
+      "textarea:not([disabled])",
+      '[tabindex]:not([tabindex="-1"])',
+    ].join(", ");
+
     static #IMPORT_PATTERN =
       "(?:\\/\\*[\\s\\S]*?\\*\\/)"
       + "|(?:\\/\\/[^\\n]*)"
@@ -116,6 +125,8 @@
       + "['\"]?\\s*\\)|['\"]([^'\"]+)['\"])\\s*;";
 
     #registry = new Map();
+    #schemas = new Map();
+    #diagnostics = null;
     #loadingTrack = new Set();
     #waitingComponents = new Map();
     #knownHelpers = new Set();
@@ -164,7 +175,24 @@
           shows: [],
           conds: [],
           loops: [],
+          overlays: [],
+          focusTraps: [],
         },
+
+        controllers: new Set(),
+        abortController: null,
+        providers: new Map(),
+        contextListenerAttached: false,
+        contextUnsubs: [],
+        tasks: new Map(),
+        overlays: new Map(),
+        focusTraps: new Map(),
+        reflectingAttrs: new Set(),
+        renderCount: 0,
+        propSpecs: null,
+        debug: false,
+        meta: null,
+        lastProvidedValues: new Map(),
 
         initialized: false,
         mounted: false,
@@ -682,20 +710,26 @@
           .map((value) => value.trim())
           .filter(Boolean) || [];
 
-      const observedProps =
-        templateElement
-          .getAttribute("data-props")
-          ?.split(",")
-          .map((value) => value.trim().toLowerCase())
-          .filter(Boolean) || [];
-
-      const styleElement = this.#findElement(
-        templateElement.content,
-        (element) =>
-          element.tagName.toLowerCase() === "style",
+      const propSpecs = this.#parsePropSpecs(
+        templateElement.getAttribute("data-props"),
       );
 
-      const styleText = styleElement?.textContent || "";
+      const observedProps = [...propSpecs.keys()];
+
+      const styleElements = [];
+      this.#walk(
+        templateElement.content,
+        NodeFilter.SHOW_ELEMENT,
+        (element) => {
+          if (element.tagName.toLowerCase() === "style")
+            styleElements.push(element);
+        },
+      );
+
+      const styleText = styleElements
+        .map((el) => el.textContent || "")
+        .filter(Boolean)
+        .join("\n");
 
       const scriptElement = this.#findElement(
         templateElement.content,
@@ -708,16 +742,62 @@
       const content =
         templateElement.content.cloneNode(true);
 
+      const parts = [];
       this.#walk(
         content,
         NodeFilter.SHOW_ELEMENT,
         (element) => {
+          const partAttr = element.getAttribute("part");
+          if (partAttr) {
+            for (const part of partAttr.split(/\s+/))
+              if (part && !parts.includes(part))
+                parts.push(part);
+          }
           const tagName = element.tagName.toLowerCase();
           if (tagName === "style" || tagName === "script") {
             element.remove();
           }
         },
       );
+
+      const cssVars = this.#extractCssVars(styleText);
+      const events = (
+        templateElement.getAttribute("data-events") || ""
+      )
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean);
+
+      const debugAttr =
+        templateElement.hasAttribute("data-debug");
+      const meta = {
+        tagName: name,
+        propSpecs,
+        intervals: this.#parseIntervals(
+          templateElement.getAttribute("data-interval"),
+        ),
+        resizeHandler:
+          templateElement
+            .getAttribute("data-resize")
+            ?.trim() || null,
+        streams: this.#parseStreams(
+          templateElement.getAttribute("data-stream"),
+        ),
+        provides: this.#parseKeyExprPairs(
+          templateElement.getAttribute("data-provide"),
+        ),
+        consumes: this.#parseKeyExprPairs(
+          templateElement.getAttribute("data-consume"),
+        ),
+        tasks: this.#parseTaskSpecs(
+          templateElement.getAttribute("data-task"),
+        ),
+        events,
+        parts,
+        cssVars,
+        stylesheets,
+        debug: debugAttr,
+      };
 
       const wrapper = document.createElement("div");
       wrapper.appendChild(content);
@@ -742,6 +822,34 @@
         },
       );
 
+      const staticMethodNames = this.#extractMethodNames(
+        `${dataScript}\n${scriptText}`,
+      );
+      if (moduleMethods) {
+        for (const k of Object.keys(moduleMethods))
+          if (!staticMethodNames.includes(k))
+            staticMethodNames.push(k);
+      }
+
+      this.#schemas.set(name, {
+        tagName: name,
+        props: [...propSpecs.values()].map((spec) => ({
+          name: spec.name,
+          type: spec.type,
+          reflect: spec.reflect,
+          ...(spec.hasDefault
+            ? { default: spec.defaultValue }
+            : {}),
+        })),
+        events,
+        provides: meta.provides.map((p) => p.key),
+        consumes: meta.consumes.map((c) => c.key),
+        parts,
+        cssVars,
+        methods: staticMethodNames,
+        stylesheets,
+      });
+
       const engine = this;
 
       class TemplateComponent extends HTMLElement {
@@ -755,6 +863,9 @@
           const state = engine.#createComponentState();
 
           state.element = this;
+          state.propSpecs = propSpecs;
+          state.meta = meta;
+          state.debug = meta.debug;
           state.shadow = this.attachShadow({
             mode: "closed",
           });
@@ -807,6 +918,10 @@
               engine.#mountComponent(this);
             })
             .catch((error) => {
+              engine.#emitDiagnostic(state, "onError", {
+                tag: name,
+                error,
+              });
               console.error(
                 `[TemplateEngine] Component <${name}> `
                   + "initialization failed:",
@@ -819,8 +934,36 @@
           const state = engine.#getState(this);
 
           if (state?.mounted && !state.destroyed) {
+            for (const ctrl of [...state.controllers]) {
+              try {
+                ctrl.hostDisconnected?.();
+              } catch {}
+            }
+
+            engine.#cleanupOverlays(state);
+            engine.#cleanupFocusTraps(state);
+
+            for (const unsub of state.contextUnsubs) {
+              try {
+                unsub();
+              } catch {}
+            }
+            state.contextUnsubs = [];
+            state.providers.clear();
+            state.contextListenerAttached = false;
+
+            if (state.abortController) {
+              state.abortController.abort();
+              state.abortController = null;
+            }
+
             if (typeof this.onDestroy === "function")
               this.onDestroy.call(state.proxy);
+
+            engine.#emitDiagnostic(state, "onDestroy", {
+              tag: name,
+              renderCount: state.renderCount,
+            });
 
             state.destroyed = true;
             state.mounted = false;
@@ -835,9 +978,12 @@
           if (oldValue === newValue) return;
           const state = engine.#getState(this);
           if (!state) return;
+          if (state.reflectingAttrs.has(attrName)) return;
 
-          const parsed =
-            engine.#parseAttributeValue(newValue);
+          const spec = state.propSpecs?.get(attrName);
+          const parsed = spec
+            ? engine.#coercePropValue(spec, newValue, true)
+            : engine.#parseAttributeValue(newValue);
           this.setProps({ [attrName]: parsed });
         }
 
@@ -847,21 +993,531 @@
 
           if (!state) return;
 
+          const coerced = {};
+          for (const [k, v] of Object.entries(newProps)) {
+            const spec = state.propSpecs?.get(
+              k.toLowerCase(),
+            );
+            const val = spec
+              ? engine.#coercePropValue(spec, v, false)
+              : v;
+            coerced[k] = val;
+          }
+
           if (!state.pendingPrevProps)
             state.pendingPrevProps = { ...state.props };
 
           state.pendingNewProps = {
             ...(state.pendingNewProps || {}),
-            ...newProps,
+            ...coerced,
           };
 
           state.props = {
             ...state.props,
-            ...newProps,
+            ...coerced,
           };
+
+          if (state.mounted || component.isConnected) {
+            for (const [k, v] of Object.entries(coerced)) {
+              const attr = k.toLowerCase();
+              const spec = state.propSpecs?.get(attr);
+              if (spec?.reflect)
+                engine.#reflectAttribute(
+                  component,
+                  state,
+                  attr,
+                  spec,
+                  v,
+                );
+            }
+          }
 
           if (state.mounted)
             engine.#scheduleRender(component);
+        }
+
+        get abortSignal() {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state) return new AbortController().signal;
+          if (!state.abortController)
+            state.abortController = new AbortController();
+          return state.abortController.signal;
+        }
+
+        addController(ctrl) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state || !ctrl) return ctrl;
+
+          state.controllers.add(ctrl);
+          if (state.mounted) {
+            try {
+              ctrl.hostConnected?.();
+            } catch {}
+          }
+          return ctrl;
+        }
+
+        useInterval(ms, fn) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state || typeof fn !== "function")
+            return null;
+
+          let timer = null;
+          const stop = () => {
+            if (timer !== null) {
+              clearInterval(timer);
+              timer = null;
+            }
+          };
+          const start = () => {
+            if (timer !== null) return;
+            timer = setInterval(() => {
+              fn.call(state.proxy);
+            }, ms);
+          };
+
+          const ctrl = {
+            start,
+            stop,
+            hostConnected: start,
+            hostDisconnected: stop,
+          };
+          return this.addController(ctrl);
+        }
+
+        useResize(targetOrFn, maybeFn) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state) return null;
+
+          const hasTarget = typeof maybeFn === "function";
+          const fn = hasTarget ? maybeFn : targetOrFn;
+          const target = hasTarget
+            ? engine.#resolveEl(component, targetOrFn)
+            : component;
+
+          if (
+            typeof fn !== "function"
+            || !target
+            || typeof ResizeObserver === "undefined"
+          )
+            return null;
+
+          let ro = null;
+          const ctrl = {
+            hostConnected() {
+              if (ro) return;
+              ro = new ResizeObserver((entries) => {
+                for (const entry of entries)
+                  fn.call(
+                    state.proxy,
+                    entry,
+                    entry.contentRect,
+                  );
+              });
+              ro.observe(target);
+            },
+            hostDisconnected() {
+              if (ro) {
+                ro.disconnect();
+                ro = null;
+              }
+            },
+          };
+          return this.addController(ctrl);
+        }
+
+        useStream(source, fn, opts = {}) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state || !source || typeof fn !== "function")
+            return null;
+
+          const throttleMs = Number(opts.throttleMs) || 0;
+          let unsub = null;
+          let throttleTimer = null;
+          let pendingVal;
+          let hasPending = false;
+          let lastRun = 0;
+
+          const invoke = (val) => {
+            if (throttleMs <= 0) {
+              fn.call(state.proxy, val);
+              return;
+            }
+
+            const nowMs = Date.now();
+            const remaining =
+              throttleMs - (nowMs - lastRun);
+            if (remaining <= 0) {
+              lastRun = nowMs;
+              fn.call(state.proxy, val);
+              return;
+            }
+
+            pendingVal = val;
+            hasPending = true;
+            if (throttleTimer === null) {
+              throttleTimer = setTimeout(() => {
+                throttleTimer = null;
+                if (hasPending) {
+                  hasPending = false;
+                  lastRun = Date.now();
+                  fn.call(state.proxy, pendingVal);
+                }
+              }, remaining);
+            }
+          };
+
+          const ctrl = {
+            hostConnected() {
+              if (unsub) return;
+              if (typeof source.subscribe === "function") {
+                const res = source.subscribe(invoke);
+                if (typeof res === "function") unsub = res;
+                else if (
+                  typeof res?.unsubscribe === "function"
+                )
+                  unsub = () => res.unsubscribe();
+              } else if (typeof source === "function") {
+                const res = source(invoke);
+                if (typeof res === "function") unsub = res;
+              } else if (
+                typeof EventTarget !== "undefined"
+                && source instanceof EventTarget
+              ) {
+                const evName = opts.event || "message";
+                source.addEventListener(evName, invoke);
+                unsub = () =>
+                  source.removeEventListener(
+                    evName,
+                    invoke,
+                  );
+              }
+            },
+            hostDisconnected() {
+              if (throttleTimer !== null) {
+                clearTimeout(throttleTimer);
+                throttleTimer = null;
+              }
+              hasPending = false;
+              if (unsub) {
+                try {
+                  unsub();
+                } catch {}
+                unsub = null;
+              }
+            },
+          };
+          return this.addController(ctrl);
+        }
+
+        useListener(target, type, fn, opts = {}) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state || !target || typeof fn !== "function")
+            return () => {};
+
+          const bound = fn.bind(state.proxy);
+          const signal = this.abortSignal;
+          target.addEventListener(type, bound, {
+            ...opts,
+            signal,
+          });
+          return () =>
+            target.removeEventListener(type, bound, opts);
+        }
+
+        mountHost(elOrRef, adapter = {}) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state) return null;
+
+          const el = engine.#resolveEl(component, elOrRef);
+          if (!el) return null;
+
+          let inst = null;
+          let ro = null;
+
+          const ctrl = {
+            hostConnected() {
+              if (inst) return;
+              inst =
+                typeof adapter.mount === "function"
+                  ? adapter.mount(el, component.getProps())
+                  : adapter;
+
+              const resizeFn =
+                typeof inst?.resize === "function"
+                  ? inst.resize.bind(inst)
+                  : typeof adapter.resize === "function"
+                    ? (rect) => adapter.resize(inst, rect)
+                    : null;
+
+              if (
+                resizeFn
+                && typeof ResizeObserver !== "undefined"
+              ) {
+                ro = new ResizeObserver((entries) => {
+                  for (const entry of entries)
+                    resizeFn(entry.contentRect, entry);
+                });
+                ro.observe(el);
+              }
+            },
+            hostUpdated(nextProps, prevProps) {
+              if (!inst) return;
+              if (typeof inst.sync === "function")
+                inst.sync(nextProps, prevProps);
+              else if (typeof adapter.sync === "function")
+                adapter.sync(inst, nextProps, prevProps);
+            },
+            hostDisconnected() {
+              if (ro) {
+                ro.disconnect();
+                ro = null;
+              }
+              if (inst) {
+                if (typeof inst.dispose === "function")
+                  inst.dispose();
+                else if (
+                  typeof adapter.dispose === "function"
+                )
+                  adapter.dispose(inst);
+                inst = null;
+              }
+            },
+          };
+
+          return this.addController(ctrl);
+        }
+
+        provideContext(key, initialValue) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state) return;
+
+          engine.#ensureContextListener(component, state);
+
+          let entry = state.providers.get(key);
+          if (!entry) {
+            entry = {
+              value: initialValue,
+              subscribers: new Set(),
+            };
+            state.providers.set(key, entry);
+          } else {
+            entry.value = initialValue;
+          }
+        }
+
+        updateContext(key, nextValue) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state) return;
+
+          const entry = state.providers.get(key);
+          if (!entry) {
+            this.provideContext(key, nextValue);
+            return;
+          }
+
+          entry.value = nextValue;
+          for (const cb of [...entry.subscribers]) {
+            try {
+              cb(nextValue);
+            } catch {}
+          }
+        }
+
+        consumeContext(key, callback) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state || typeof callback !== "function")
+            return () => {};
+
+          let unsub = null;
+          component.dispatchEvent(
+            new CustomEvent("te-context-request", {
+              bubbles: true,
+              composed: true,
+              detail: {
+                key,
+                subscribe: true,
+                callback: (val, dispose) => {
+                  if (typeof dispose === "function")
+                    unsub = dispose;
+                  callback(val, unsub);
+                },
+              },
+            }),
+          );
+
+          if (typeof unsub === "function")
+            state.contextUnsubs.push(unsub);
+
+          return unsub || (() => {});
+        }
+
+        createTask(taskName, runnerFn, depsFn = null) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state || typeof runnerFn !== "function")
+            return null;
+
+          let runId = 0;
+          let activeCtrl = null;
+          let lastDeps = null;
+          let hasDeps = false;
+
+          const handle = {
+            status: "idle",
+            pending: false,
+            ready: false,
+            error: null,
+            data: undefined,
+            cancel() {
+              runId++;
+              if (activeCtrl) {
+                activeCtrl.abort();
+                activeCtrl = null;
+              }
+            },
+            async run(...args) {
+              handle.cancel();
+              const ctrl = new AbortController();
+              activeCtrl = ctrl;
+              const id = ++runId;
+
+              const pendingState = {
+                status: "pending",
+                pending: true,
+                ready: false,
+                error: null,
+                data: handle.data,
+                run: handle.run,
+                cancel: handle.cancel,
+              };
+              Object.assign(handle, pendingState);
+              component.setProps({
+                [taskName]: pendingState,
+              });
+
+              try {
+                const data = await runnerFn.call(
+                  state.proxy,
+                  ...args,
+                  { signal: ctrl.signal },
+                );
+                if (id !== runId || ctrl.signal.aborted)
+                  return data;
+
+                activeCtrl = null;
+                const readyState = {
+                  status: "ready",
+                  pending: false,
+                  ready: true,
+                  error: null,
+                  data,
+                  run: handle.run,
+                  cancel: handle.cancel,
+                };
+                Object.assign(handle, readyState);
+                component.setProps({
+                  [taskName]: readyState,
+                });
+                return data;
+              } catch (error) {
+                if (id !== runId || ctrl.signal.aborted)
+                  return undefined;
+
+                activeCtrl = null;
+                const errState = {
+                  status: "error",
+                  pending: false,
+                  ready: false,
+                  error,
+                  data: undefined,
+                  run: handle.run,
+                  cancel: handle.cancel,
+                };
+                Object.assign(handle, errState);
+                component.setProps({
+                  [taskName]: errState,
+                });
+                return undefined;
+              }
+            },
+          };
+
+          const checkDeps = () => {
+            if (typeof depsFn !== "function") return;
+            const deps = depsFn.call(state.proxy) || [];
+            if (
+              !hasDeps
+              || !engine.#shallowEqualArray(lastDeps, deps)
+            ) {
+              lastDeps = deps;
+              hasDeps = true;
+              handle.run(...deps);
+            }
+          };
+
+          state.tasks.set(taskName, handle);
+          this.addController({
+            hostConnected: checkDeps,
+            hostUpdated: checkDeps,
+            hostDisconnected: () => handle.cancel(),
+          });
+
+          return handle;
+        }
+
+        openOverlay(elOrRef, opts = {}) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state) return;
+
+          const el = engine.#resolveEl(component, elOrRef);
+          if (!el) return;
+
+          engine.#openOverlayEl(component, state, el, opts);
+        }
+
+        closeOverlay(elOrRef) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state) return;
+
+          const el = engine.#resolveEl(component, elOrRef);
+          if (!el) return;
+
+          engine.#closeOverlayEl(state, el);
+        }
+
+        trapFocus(elOrRef, active = true) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state) return;
+
+          const el = engine.#resolveEl(component, elOrRef);
+          if (!el) return;
+
+          engine.#setFocusTrap(state, el, Boolean(active));
+        }
+
+        bindRoving(elOrRef, selector) {
+          const component = engine.#resolveComponent(this);
+          const state = engine.#getState(component);
+          if (!state) return;
+
+          const el = engine.#resolveEl(component, elOrRef);
+          if (!el) return;
+
+          engine.#bindRovingEl(component, el, selector);
         }
 
         getProps() {
@@ -1072,6 +1728,12 @@
 
         this.#render(component);
 
+        for (const ctrl of [...state.controllers]) {
+          try {
+            ctrl.hostUpdated?.(nextProps, prevProps);
+          } catch {}
+        }
+
         if (typeof component.onUpdate === "function") {
           component.onUpdate.call(
             state.proxy,
@@ -1079,7 +1741,767 @@
             prevProps,
           );
         }
+
+        this.#emitDiagnostic(state, "onUpdate", {
+          tag: component.tagName.toLowerCase(),
+          renderCount: state.renderCount,
+          changedProps: nextProps,
+        });
       });
+    }
+
+    #resolveEl(component, elOrRef) {
+      if (!elOrRef) return null;
+      if (typeof elOrRef === "string")
+        return component.refs?.[elOrRef] || null;
+      return elOrRef;
+    }
+
+    #shallowEqualArray(a, b) {
+      if (a === b) return true;
+      if (!Array.isArray(a) || !Array.isArray(b))
+        return false;
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++)
+        if (!Object.is(a[i], b[i])) return false;
+      return true;
+    }
+
+    #splitSpecList(raw, separators = ",;") {
+      const result = [];
+      if (!raw) return result;
+      let current = "";
+      let depth = 0;
+      let quote = null;
+
+      for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i];
+        if (quote) {
+          if (ch === "\\") {
+            current += ch + (raw[++i] || "");
+            continue;
+          }
+          if (ch === quote) quote = null;
+          current += ch;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === "`") {
+          quote = ch;
+          current += ch;
+          continue;
+        }
+        if (ch === "(" || ch === "[" || ch === "{") depth++;
+        else if (ch === ")" || ch === "]" || ch === "}")
+          depth = Math.max(0, depth - 1);
+
+        if (depth === 0 && separators.includes(ch)) {
+          if (current.trim()) result.push(current.trim());
+          current = "";
+          continue;
+        }
+        current += ch;
+      }
+
+      if (current.trim()) result.push(current.trim());
+      return result;
+    }
+
+    #findTopLevelChar(text, target) {
+      let depth = 0;
+      let quote = null;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (quote) {
+          if (ch === "\\") {
+            i++;
+            continue;
+          }
+          if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === "`") {
+          quote = ch;
+          continue;
+        }
+        if (ch === "(" || ch === "[" || ch === "{") depth++;
+        else if (ch === ")" || ch === "]" || ch === "}")
+          depth = Math.max(0, depth - 1);
+        else if (depth === 0 && ch === target) return i;
+      }
+      return -1;
+    }
+
+    #parsePropSpecs(raw) {
+      const specs = new Map();
+      if (!raw) return specs;
+
+      for (const part of this.#splitSpecList(raw, ",;")) {
+        let entry = part.trim();
+        let reflect = false;
+
+        if (entry.endsWith("!reflect")) {
+          reflect = true;
+          entry = entry.slice(0, -"!reflect".length).trim();
+        }
+
+        const eqIdx = this.#findTopLevelChar(entry, "=");
+        let hasDefault = false;
+        let defaultRaw;
+        if (eqIdx >= 0) {
+          hasDefault = true;
+          defaultRaw = entry.slice(eqIdx + 1).trim();
+          entry = entry.slice(0, eqIdx).trim();
+        }
+
+        const colIdx = this.#findTopLevelChar(entry, ":");
+        let rawName = entry;
+        let rawType = "any";
+        if (colIdx >= 0) {
+          rawName = entry.slice(0, colIdx).trim();
+          rawType = entry
+            .slice(colIdx + 1)
+            .trim()
+            .toLowerCase();
+        }
+
+        const name = rawName.toLowerCase();
+        if (!name) continue;
+
+        let type = "any";
+        if (rawType === "boolean" || rawType === "bool")
+          type = "boolean";
+        else if (rawType === "number" || rawType === "num")
+          type = "number";
+        else if (rawType === "string" || rawType === "str")
+          type = "string";
+        else if (
+          rawType === "json"
+          || rawType === "object"
+          || rawType === "array"
+        )
+          type = "json";
+
+        const spec = {
+          name,
+          type,
+          reflect,
+          hasDefault,
+          defaultValue: undefined,
+        };
+
+        if (hasDefault) {
+          spec.defaultValue = this.#coercePropValue(
+            spec,
+            defaultRaw,
+            true,
+          );
+        }
+
+        specs.set(name, spec);
+      }
+
+      return specs;
+    }
+
+    #coercePropValue(spec, value, fromAttribute) {
+      if (!spec || spec.type === "any") {
+        return fromAttribute
+          ? this.#parseAttributeValue(value)
+          : value;
+      }
+
+      if (spec.type === "boolean") {
+        if (fromAttribute) {
+          return (
+            value !== null
+            && value !== "false"
+            && value !== "0"
+          );
+        }
+        return Boolean(value);
+      }
+
+      if (spec.type === "number") {
+        if (value == null || value === "")
+          return fromAttribute ? undefined : value;
+        const parsed = Number(value);
+        return Number.isNaN(parsed) ? undefined : parsed;
+      }
+
+      if (spec.type === "string") {
+        if (value == null) return undefined;
+        return String(value);
+      }
+
+      if (spec.type === "json") {
+        if (value == null) return undefined;
+        if (typeof value === "object") return value;
+        try {
+          return JSON.parse(String(value));
+        } catch {
+          return undefined;
+        }
+      }
+
+      return value;
+    }
+
+    #reflectAttribute(component, state, attr, spec, value) {
+      if (state.reflectingAttrs.has(attr)) return;
+      state.reflectingAttrs.add(attr);
+      try {
+        if (spec.type === "boolean") {
+          if (value) component.setAttribute(attr, "");
+          else component.removeAttribute(attr);
+          return;
+        }
+        if (value == null) {
+          component.removeAttribute(attr);
+          return;
+        }
+        if (typeof value === "object") {
+          component.setAttribute(
+            attr,
+            JSON.stringify(value),
+          );
+          return;
+        }
+        component.setAttribute(attr, String(value));
+      } finally {
+        state.reflectingAttrs.delete(attr);
+      }
+    }
+
+    #parseIntervals(raw) {
+      const items = [];
+      for (const entry of this.#splitSpecList(raw, ";,")) {
+        const idx = entry.indexOf(":");
+        if (idx < 0) continue;
+        const ms = Number(entry.slice(0, idx).trim());
+        const handler = entry.slice(idx + 1).trim();
+        if (Number.isFinite(ms) && ms > 0 && handler)
+          items.push({ ms, handler });
+      }
+      return items;
+    }
+
+    #parseStreams(raw) {
+      const items = [];
+      for (const entry of this.#splitSpecList(raw, ";")) {
+        const pipeParts = entry
+          .split("|")
+          .map((p) => p.trim())
+          .filter(Boolean);
+        const main = pipeParts[0] || "";
+        const idx = this.#findTopLevelChar(main, ":");
+        if (idx < 0) continue;
+        const sourceExpr = main.slice(0, idx).trim();
+        const handler = main.slice(idx + 1).trim();
+        let throttleMs = 0;
+        for (const mod of pipeParts.slice(1)) {
+          const m = mod.match(/^throttle\s*:\s*(\d+)$/);
+          if (m) throttleMs = Number(m[1]);
+        }
+        if (sourceExpr && handler)
+          items.push({ sourceExpr, handler, throttleMs });
+      }
+      return items;
+    }
+
+    #parseKeyExprPairs(raw) {
+      const items = [];
+      for (const entry of this.#splitSpecList(raw, ";,")) {
+        const idx = this.#findTopLevelChar(entry, ":");
+        if (idx < 0) continue;
+        const key = entry.slice(0, idx).trim();
+        const expr = entry.slice(idx + 1).trim();
+        if (key && expr) items.push({ key, expr });
+      }
+      return items;
+    }
+
+    #parseTaskSpecs(raw) {
+      const items = [];
+      for (const entry of this.#splitSpecList(raw, ";")) {
+        const taskRe = new RegExp(
+          "^([A-Za-z_$][\\w$]*)\\s*:\\s*"
+            + "([A-Za-z_$][\\w$]*)"
+            + "(?:\\(([\\s\\S]*)\\))?$",
+        );
+        const m = entry.match(taskRe);
+        if (!m) continue;
+        const argExprs = m[3]?.trim()
+          ? this.#splitArguments(m[3].trim()).map((a) =>
+              a.trim(),
+            )
+          : [];
+        items.push({
+          name: m[1],
+          method: m[2],
+          argExprs,
+        });
+      }
+      return items;
+    }
+
+    #parseOverlaySpec(raw) {
+      const spec = {
+        placement: "bottom",
+        flip: false,
+        clamp: false,
+        offset: 8,
+        anchorRef: null,
+      };
+      if (!raw) return spec;
+      const parts = raw
+        .split("|")
+        .map((p) => p.trim())
+        .filter(Boolean);
+      for (const part of parts) {
+        if (
+          part === "top"
+          || part === "bottom"
+          || part === "left"
+          || part === "right"
+        ) {
+          spec.placement = part;
+        } else if (part === "flip") {
+          spec.flip = true;
+        } else if (part === "clamp") {
+          spec.clamp = true;
+        } else if (part.startsWith("offset:")) {
+          const n = Number(part.slice(7).trim());
+          if (Number.isFinite(n)) spec.offset = n;
+        } else if (part.startsWith("anchor:")) {
+          spec.anchorRef = part.slice(7).trim() || null;
+        }
+      }
+      return spec;
+    }
+
+    #extractCssVars(cssText) {
+      const vars = new Set();
+      if (!cssText) return [];
+      const matches = cssText.match(/--te-[a-z0-9-]+/gi);
+      if (matches) {
+        for (const name of matches) vars.add(name);
+      }
+      return [...vars];
+    }
+
+    #extractMethodNames(source) {
+      const names = [];
+      if (!source) return names;
+      const re = new RegExp(
+        "(?:^|[\\s;{}])(?:async\\s+)?function\\s+"
+          + "([A-Za-z_$][\\w$]*)\\s*\\(",
+        "g",
+      );
+      for (const match of source.matchAll(re)) {
+        if (!names.includes(match[1])) names.push(match[1]);
+      }
+      return names;
+    }
+
+    #ensureContextListener(component, state) {
+      if (state.contextListenerAttached) return;
+      state.contextListenerAttached = true;
+
+      component.addEventListener(
+        "te-context-request",
+        (event) => {
+          const detail = event.detail;
+          if (!detail?.key) return;
+          const entry = state.providers.get(detail.key);
+          if (!entry) return;
+
+          event.stopPropagation();
+          const cb = detail.callback;
+          if (typeof cb !== "function") return;
+
+          const unsub = () => {
+            entry.subscribers.delete(cb);
+          };
+          if (detail.subscribe !== false)
+            entry.subscribers.add(cb);
+          cb(entry.value, unsub);
+        },
+        { signal: component.abortSignal },
+      );
+    }
+
+    #openOverlayEl(component, state, el, opts = {}) {
+      let usesPopover = false;
+      if (typeof el.showPopover === "function") {
+        try {
+          if (!el.hasAttribute("popover"))
+            el.setAttribute("popover", "manual");
+          if (!el.matches(":popover-open"))
+            el.showPopover();
+          usesPopover = true;
+        } catch {
+          usesPopover = false;
+        }
+      }
+
+      if (!usesPopover) {
+        el.style.position = "fixed";
+        el.style.zIndex = "2147483647";
+        el.style.display = "block";
+      }
+
+      const anchor =
+        opts.anchor
+        || (opts.anchorRef
+          && component.refs?.[opts.anchorRef])
+        || component;
+
+      const offset = Number(opts.offset ?? 8);
+      const flip = Boolean(opts.flip);
+      const clamp = Boolean(opts.clamp);
+      let placement = opts.placement || "bottom";
+
+      const anchorRect = anchor.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      const vw = window.innerWidth || 1024;
+      const vh = window.innerHeight || 768;
+
+      if (flip) {
+        if (
+          placement === "top"
+          && anchorRect.top - elRect.height - offset < 0
+        )
+          placement = "bottom";
+        else if (
+          placement === "bottom"
+          && anchorRect.bottom + elRect.height + offset > vh
+        )
+          placement = "top";
+        else if (
+          placement === "left"
+          && anchorRect.left - elRect.width - offset < 0
+        )
+          placement = "right";
+        else if (
+          placement === "right"
+          && anchorRect.right + elRect.width + offset > vw
+        )
+          placement = "left";
+      }
+
+      let left = anchorRect.left;
+      let top = anchorRect.bottom + offset;
+
+      if (placement === "top") {
+        top = anchorRect.top - elRect.height - offset;
+      } else if (placement === "left") {
+        left = anchorRect.left - elRect.width - offset;
+        top = anchorRect.top;
+      } else if (placement === "right") {
+        left = anchorRect.right + offset;
+        top = anchorRect.top;
+      }
+
+      if (clamp) {
+        left = Math.max(
+          4,
+          Math.min(left, vw - elRect.width - 4),
+        );
+        top = Math.max(
+          4,
+          Math.min(top, vh - elRect.height - 4),
+        );
+      }
+
+      el.style.position = "fixed";
+      el.style.inset = "auto";
+      el.style.margin = "0";
+      el.style.left = `${Math.round(left)}px`;
+      el.style.top = `${Math.round(top)}px`;
+
+      state.overlays.set(el, { open: true, usesPopover });
+    }
+
+    #closeOverlayEl(state, el) {
+      const info = state.overlays.get(el);
+      if (
+        info?.usesPopover
+        && typeof el.hidePopover === "function"
+      ) {
+        try {
+          if (el.matches(":popover-open")) el.hidePopover();
+        } catch {}
+      } else if (typeof el.hidePopover === "function") {
+        try {
+          el.hidePopover();
+        } catch {}
+      } else {
+        el.style.display = "none";
+      }
+      state.overlays.delete(el);
+    }
+
+    #cleanupOverlays(state) {
+      for (const el of [...state.overlays.keys()])
+        this.#closeOverlayEl(state, el);
+    }
+
+    #setFocusTrap(state, el, active) {
+      const existing = state.focusTraps.get(el);
+      if (!active) {
+        if (!existing) return;
+        el.removeEventListener("keydown", existing.handler);
+        state.focusTraps.delete(el);
+        const prev = existing.prevFocus;
+        if (
+          prev?.isConnected
+          && typeof prev.focus === "function"
+        ) {
+          prev.focus({ preventScroll: true });
+        }
+        return;
+      }
+
+      if (existing) return;
+
+      const root = el.getRootNode?.();
+      const prevFocus =
+        root?.activeElement || document.activeElement;
+
+      const getFocusable = () =>
+        [
+          ...el.querySelectorAll(
+            TemplateEngine.#FOCUSABLE_SELECTOR,
+          ),
+        ].filter((node) => node.offsetParent !== null);
+
+      const handler = (event) => {
+        if (event.key !== "Tab") return;
+        const items = getFocusable();
+        if (!items.length) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        const current =
+          root?.activeElement || document.activeElement;
+
+        if (event.shiftKey && current === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && current === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      };
+
+      el.addEventListener("keydown", handler);
+      state.focusTraps.set(el, { handler, prevFocus });
+
+      const items = getFocusable();
+      if (
+        items.length
+        && !el.contains(root?.activeElement)
+      ) {
+        items[0].focus({ preventScroll: true });
+      }
+    }
+
+    #cleanupFocusTraps(state) {
+      for (const el of [...state.focusTraps.keys()])
+        this.#setFocusTrap(state, el, false);
+    }
+
+    #bindRovingEl(component, el, selector) {
+      if (!selector) return;
+      const getItems = () =>
+        [...el.querySelectorAll(selector)].filter(
+          (item) => !item.disabled,
+        );
+
+      const syncTabindex = () => {
+        const items = getItems();
+        if (!items.length) return;
+        const hasActive = items.some(
+          (item) => item.getAttribute("tabindex") === "0",
+        );
+        items.forEach((item, idx) => {
+          if (!hasActive)
+            item.setAttribute(
+              "tabindex",
+              idx === 0 ? "0" : "-1",
+            );
+          else if (item.getAttribute("tabindex") !== "0")
+            item.setAttribute("tabindex", "-1");
+        });
+      };
+
+      syncTabindex();
+
+      const handler = (event) => {
+        const keys = [
+          "ArrowRight",
+          "ArrowDown",
+          "ArrowLeft",
+          "ArrowUp",
+          "Home",
+          "End",
+        ];
+        if (!keys.includes(event.key)) return;
+        const items = getItems();
+        if (!items.length) return;
+
+        const root = el.getRootNode?.();
+        const active =
+          root?.activeElement || document.activeElement;
+        let idx = items.indexOf(active);
+        if (idx < 0) idx = 0;
+
+        if (
+          event.key === "ArrowRight"
+          || event.key === "ArrowDown"
+        )
+          idx = (idx + 1) % items.length;
+        else if (
+          event.key === "ArrowLeft"
+          || event.key === "ArrowUp"
+        )
+          idx = (idx - 1 + items.length) % items.length;
+        else if (event.key === "Home") idx = 0;
+        else if (event.key === "End")
+          idx = items.length - 1;
+
+        event.preventDefault();
+        items.forEach((item, i) => {
+          item.setAttribute(
+            "tabindex",
+            i === idx ? "0" : "-1",
+          );
+        });
+        items[idx].focus();
+      };
+
+      el.addEventListener("keydown", handler, {
+        signal: component.abortSignal,
+      });
+    }
+
+    #emitDiagnostic(state, hookName, payload = {}) {
+      if (!this.#diagnostics && !state?.debug) return;
+      const fn = this.#diagnostics?.[hookName];
+      if (typeof fn === "function") {
+        try {
+          fn(payload);
+        } catch {}
+      }
+      if (state?.debug) {
+        try {
+          console.debug(
+            `[TemplateEngine:${payload.tag || "?"}]`,
+            hookName,
+            payload,
+          );
+        } catch {}
+      }
+    }
+
+    #wireDeclarativeFeatures(component, state) {
+      const meta = state.meta;
+      if (!meta) return;
+
+      for (const spec of meta.intervals) {
+        const fn =
+          state.methods[spec.handler]
+          || component[spec.handler];
+        if (typeof fn === "function")
+          component.useInterval(spec.ms, fn);
+      }
+
+      if (meta.resizeHandler) {
+        const fn =
+          state.methods[meta.resizeHandler]
+          || component[meta.resizeHandler];
+        if (typeof fn === "function")
+          component.useResize(fn);
+      }
+
+      const ctx = {
+        ...state.props,
+        ...state.methods,
+        component: state.proxy,
+        self: state.proxy,
+      };
+
+      for (const spec of meta.streams) {
+        const source = this.#eval(spec.sourceExpr, ctx);
+        const fn =
+          state.methods[spec.handler]
+          || component[spec.handler];
+        if (source && typeof fn === "function")
+          component.useStream(source, fn, {
+            throttleMs: spec.throttleMs,
+          });
+      }
+
+      for (const spec of meta.tasks) {
+        const runner =
+          state.methods[spec.method]
+          || component[spec.method];
+        if (typeof runner !== "function") continue;
+        component.createTask(spec.name, runner, () => {
+          const evalCtx = {
+            ...state.props,
+            ...state.methods,
+            component: state.proxy,
+            self: state.proxy,
+          };
+          return spec.argExprs.map((expr) =>
+            this.#eval(expr, evalCtx),
+          );
+        });
+      }
+
+      if (state.container) {
+        this.#walk(
+          state.container,
+          NodeFilter.SHOW_ELEMENT,
+          (el) => {
+            if (el.hasAttribute("data-host")) {
+              const methodName = el
+                .getAttribute("data-host")
+                ?.trim();
+              const factory =
+                state.methods[methodName]
+                || component[methodName];
+              if (typeof factory === "function") {
+                component.mountHost(el, {
+                  mount: (node, props) =>
+                    factory.call(state.proxy, node, props),
+                });
+              }
+            }
+
+            if (el.hasAttribute("data-roving")) {
+              const selector = el
+                .getAttribute("data-roving")
+                ?.trim();
+              component.bindRoving(el, selector);
+            }
+          },
+        );
+      }
+    }
+
+    #syncProvidedContexts(component, state, context) {
+      const meta = state.meta;
+      if (!meta?.provides?.length) return;
+      for (const { key, expr } of meta.provides) {
+        const nextVal = this.#eval(expr, context);
+        const had = state.lastProvidedValues.has(key);
+        const prev = state.lastProvidedValues.get(key);
+        if (!had || !Object.is(prev, nextVal)) {
+          state.lastProvidedValues.set(key, nextVal);
+          component.updateContext(key, nextVal);
+        }
+      }
     }
 
     #parseAttributeValue(value) {
@@ -1109,10 +2531,58 @@
         )
           continue;
 
-        state.props[name] =
-          this.#parseAttributeValue(value);
+        const spec = state.propSpecs?.get(name);
+        state.props[name] = spec
+          ? this.#coercePropValue(spec, value, true)
+          : this.#parseAttributeValue(value);
       }
 
+      if (state.propSpecs) {
+        for (const [propName, spec] of state.propSpecs) {
+          if (
+            spec.hasDefault
+            && !Object.hasOwn(state.props, propName)
+          ) {
+            state.props[propName] = spec.defaultValue;
+          }
+          if (
+            spec.reflect
+            && Object.hasOwn(state.props, propName)
+          ) {
+            this.#reflectAttribute(
+              component,
+              state,
+              propName,
+              spec,
+              state.props[propName],
+            );
+          }
+        }
+      }
+
+      if (state.meta?.provides?.length) {
+        const provideCtx = {
+          ...state.props,
+          ...state.methods,
+          component: state.proxy,
+          self: state.proxy,
+        };
+        for (const { key, expr } of state.meta.provides) {
+          const val = this.#eval(expr, provideCtx);
+          state.lastProvidedValues.set(key, val);
+          component.provideContext(key, val);
+        }
+      }
+
+      if (state.meta?.consumes?.length) {
+        for (const { key, expr } of state.meta.consumes) {
+          component.consumeContext(key, (val) => {
+            component.setProps({ [expr]: val });
+          });
+        }
+      }
+
+      const mountStart = performance.now();
       this.#render(component);
 
       if (typeof component.onMount === "function") {
@@ -1120,12 +2590,26 @@
         this.#render(component);
       }
 
+      this.#wireDeclarativeFeatures(component, state);
+
       await this.#waitForAssets(state.shadow);
 
       if (state.destroyed) return;
 
       state.mounted = true;
       component.style.visibility = "";
+
+      for (const ctrl of [...state.controllers]) {
+        try {
+          ctrl.hostConnected?.();
+        } catch {}
+      }
+
+      this.#emitDiagnostic(state, "onMount", {
+        tag: component.tagName.toLowerCase(),
+        durationMs: performance.now() - mountStart,
+        renderCount: state.renderCount,
+      });
     }
 
     async #waitForAssets(root) {
@@ -1724,6 +3208,7 @@
               root,
               (p) =>
                 p.hasAttribute("data-for")
+                || p.hasAttribute("data-static")
                 || skipSet.has(p)
                 || claimed.has(p),
             )
@@ -1868,13 +3353,20 @@
           loopRoots.has(p),
         );
 
+      const isInsideStatic = (element) =>
+        this.#hasAncestor(element, root, (p) =>
+          p.hasAttribute("data-static"),
+        );
+
       this.#walk(
         root,
         NodeFilter.SHOW_ELEMENT,
         (element) => {
           if (
             !element.hasAttribute("data-for")
+            || element.hasAttribute("data-static")
             || isInsideLoop(element)
+            || isInsideStatic(element)
           )
             return;
 
@@ -1893,10 +3385,25 @@
           if (
             loopRoots.has(element)
             || isInsideLoop(element)
+            || isInsideStatic(element)
           )
             return;
 
-          if (element.hasAttribute("data-spot"))
+          const isStaticSelf =
+            element.hasAttribute("data-static");
+
+          if (element.hasAttribute("data-live")) {
+            const politeness =
+              element.getAttribute("data-live")?.trim()
+              || "polite";
+            element.setAttribute("aria-live", politeness);
+            element.setAttribute("aria-atomic", "true");
+          }
+
+          if (
+            !isStaticSelf
+            && element.hasAttribute("data-spot")
+          )
             bindings.texts.push({
               element,
               expression:
@@ -1904,7 +3411,10 @@
                 || "",
             });
 
-          if (element.hasAttribute("data-text"))
+          if (
+            !isStaticSelf
+            && element.hasAttribute("data-text")
+          )
             bindings.texts.push({
               element,
               expression:
@@ -1951,8 +3461,31 @@
                 || "",
             });
 
+          if (element.hasAttribute("data-overlay")) {
+            const overlaySpec = this.#parseOverlaySpec(
+              element.getAttribute("data-overlay"),
+            );
+            bindings.overlays.push({
+              element,
+              ...overlaySpec,
+              openExpr:
+                element.getAttribute("data-open")?.trim()
+                || null,
+            });
+          }
+
+          if (element.hasAttribute("data-focus-trap")) {
+            bindings.focusTraps.push({
+              element,
+              expression:
+                element
+                  .getAttribute("data-focus-trap")
+                  ?.trim() || "true",
+            });
+          }
+
           const modelAttr = this.#findModelAttr(element);
-          if (modelAttr)
+          if (!isStaticSelf && modelAttr)
             bindings.models.push({
               element,
               expression: modelAttr.value.trim(),
@@ -1966,6 +3499,11 @@
       const state = this.#getState(component);
 
       if (!state) return;
+
+      const track = Boolean(
+        this.#diagnostics || state.debug,
+      );
+      const t0 = track ? performance.now() : 0;
 
       const context = {
         ...state.props,
@@ -2032,6 +3570,41 @@
           value,
           binding.mods,
         );
+      }
+
+      for (const overlay of bindings.overlays) {
+        if (!overlay.openExpr) continue;
+        const isOpen = Boolean(
+          this.#eval(overlay.openExpr, context),
+        );
+        if (isOpen) {
+          this.#openOverlayEl(
+            component,
+            state,
+            overlay.element,
+            overlay,
+          );
+        } else {
+          this.#closeOverlayEl(state, overlay.element);
+        }
+      }
+
+      for (const trap of bindings.focusTraps) {
+        const active = Boolean(
+          this.#eval(trap.expression, context),
+        );
+        this.#setFocusTrap(state, trap.element, active);
+      }
+
+      this.#syncProvidedContexts(component, state, context);
+
+      state.renderCount++;
+      if (track) {
+        this.#emitDiagnostic(state, "onRender", {
+          tag: component.tagName.toLowerCase(),
+          durationMs: performance.now() - t0,
+          renderCount: state.renderCount,
+        });
       }
     }
 
@@ -2320,12 +3893,24 @@
         NodeFilter.SHOW_ELEMENT,
         (element) => {
           if (isNestedSubtreeNode(element)) return;
+          if (
+            this.#hasAncestor(element, node, (p) =>
+              p.hasAttribute("data-static"),
+            )
+          )
+            return;
+
+          const isStaticSelf =
+            element.hasAttribute("data-static");
 
           for (const attrName of [
             "data-spot",
             "data-text",
           ]) {
-            if (element.hasAttribute(attrName)) {
+            if (
+              !isStaticSelf
+              && element.hasAttribute(attrName)
+            ) {
               const expression =
                 element.getAttribute(attrName)?.trim()
                 || "";
@@ -3354,6 +4939,92 @@
         console.warn(warning);
         return undefined;
       }
+    }
+
+    async register(name, templateOrHtml) {
+      let template = templateOrHtml;
+      if (typeof templateOrHtml === "string") {
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(
+          templateOrHtml,
+          "text/html",
+        );
+        template = this.#findElement(
+          doc,
+          (el) => el.tagName.toLowerCase() === "template",
+        );
+      }
+      if (!template)
+        throw new TemplateEngineTemplateError(
+          `No <template> provided for "${name}"`,
+        );
+      await this.#register(name, template);
+    }
+
+    getSchema(name) {
+      const key = String(name || "")
+        .trim()
+        .toLowerCase();
+      const schema = this.#schemas.get(key);
+      return schema ? structuredClone(schema) : null;
+    }
+
+    getManifest() {
+      const modules = [];
+      for (const schema of this.#schemas.values()) {
+        modules.push({
+          kind: "javascript-module",
+          path: `./${schema.tagName}.html`,
+          declarations: [
+            {
+              kind: "class",
+              name: schema.tagName,
+              tagName: schema.tagName,
+              customElement: true,
+              attributes: schema.props.map((p) => ({
+                name: p.name,
+                type: { text: p.type },
+                ...(p.default !== undefined
+                  ? { default: JSON.stringify(p.default) }
+                  : {}),
+              })),
+              events: schema.events.map((ev) => ({
+                name: ev,
+                type: { text: "CustomEvent" },
+              })),
+              cssParts: schema.parts.map((part) => ({
+                name: part,
+              })),
+              cssProperties: schema.cssVars.map((v) => ({
+                name: v,
+              })),
+              members: schema.methods.map((m) => ({
+                kind: "method",
+                name: m,
+              })),
+            },
+          ],
+          exports: [
+            {
+              kind: "custom-element-definition",
+              name: schema.tagName,
+              declaration: {
+                name: schema.tagName,
+              },
+            },
+          ],
+        });
+      }
+      return { schemaVersion: "1.0.0", modules };
+    }
+
+    setDiagnostics(hooks) {
+      if (hooks !== null && typeof hooks !== "object") {
+        throw new TypeError(
+          "diagnostics hooks must be an object or null",
+        );
+      }
+      this.#diagnostics = hooks;
     }
 
     #parseFor(expression) {
