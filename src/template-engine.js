@@ -1640,6 +1640,7 @@
         }
 
         this.#scanBindings(container, state.bindings);
+        this.#scanAndLoad(container);
 
         for (const eventType of eventTypes) {
           const prefix = `@${eventType}`;
@@ -2423,22 +2424,54 @@
           component.useResize(fn);
       }
 
-      const ctx = {
-        ...state.props,
-        ...state.methods,
-        component: state.proxy,
-        self: state.proxy,
-      };
-
       for (const spec of meta.streams) {
-        const source = this.#eval(spec.sourceExpr, ctx);
         const fn =
           state.methods[spec.handler]
           || component[spec.handler];
-        if (source && typeof fn === "function")
-          component.useStream(source, fn, {
-            throttleMs: spec.throttleMs,
-          });
+        if (typeof fn !== "function") continue;
+
+        let currentSource = null;
+        let activeCtrl = null;
+
+        const teardown = () => {
+          if (activeCtrl) {
+            state.controllers.delete(activeCtrl);
+            try {
+              activeCtrl.hostDisconnected?.();
+            } catch {}
+            activeCtrl = null;
+          }
+          currentSource = null;
+        };
+
+        const syncStream = () => {
+          const evalCtx = {
+            ...state.props,
+            ...state.methods,
+            component: state.proxy,
+            self: state.proxy,
+          };
+          const nextSource = this.#eval(
+            spec.sourceExpr,
+            evalCtx,
+          );
+          if (Object.is(nextSource, currentSource)) return;
+          teardown();
+          currentSource = nextSource;
+          if (nextSource) {
+            activeCtrl = component.useStream(
+              nextSource,
+              fn,
+              { throttleMs: spec.throttleMs },
+            );
+          }
+        };
+
+        component.addController({
+          hostConnected: syncStream,
+          hostUpdated: syncStream,
+          hostDisconnected: teardown,
+        });
       }
 
       for (const spec of meta.tasks) {
@@ -2479,7 +2512,11 @@
               }
             }
 
-            if (el.hasAttribute("data-roving")) {
+            if (
+              el.hasAttribute("data-roving")
+              && !el.__teRovingBound
+            ) {
+              el.__teRovingBound = true;
               const selector = el
                 .getAttribute("data-roving")
                 ?.trim();
@@ -3294,6 +3331,16 @@
       return chains;
     }
 
+    #cleanupSubtree(root, state) {
+      if (!root || !state) return;
+      this.#walk(root, NodeFilter.SHOW_ELEMENT, (el) => {
+        if (state.overlays.has(el))
+          this.#closeOverlayEl(state, el);
+        if (state.focusTraps.has(el))
+          this.#setFocusTrap(state, el, false);
+      });
+    }
+
     #renderCondChain(chain, context, state = null) {
       let nextIndex = -1;
 
@@ -3320,6 +3367,7 @@
       }
 
       if (chain.activeNode) {
+        this.#cleanupSubtree(chain.activeNode, state);
         chain.activeNode.remove();
         chain.activeNode = null;
       }
@@ -3337,6 +3385,8 @@
         chain.anchor.nextSibling,
       );
       chain.activeNode = node;
+      if (!node.hasAttribute("data-static"))
+        this.#scanAndLoad(node);
       this.#renderNode(node, context, state);
     }
 
@@ -3474,7 +3524,10 @@
             });
           }
 
-          if (element.hasAttribute("data-focus-trap")) {
+          if (
+            !isStaticSelf
+            && element.hasAttribute("data-focus-trap")
+          ) {
             bindings.focusTraps.push({
               element,
               expression:
@@ -3664,8 +3717,10 @@
           }
         }
 
-        for (const element of elementsToRemove)
+        for (const element of elementsToRemove) {
+          this.#cleanupSubtree(element, state);
           element.remove();
+        }
       }
 
       loop.element.style.display = "none";
@@ -3701,6 +3756,9 @@
           state,
         );
 
+        if (!clone.hasAttribute("data-static"))
+          this.#scanAndLoad(clone);
+
         fragment.appendChild(clone);
       });
 
@@ -3720,8 +3778,10 @@
       loop.element.style.display = "none";
 
       if (!Array.isArray(collection)) {
-        for (const node of loop.nodesByKey.values())
+        for (const node of loop.nodesByKey.values()) {
+          this.#cleanupSubtree(node, state);
           node.remove();
+        }
 
         loop.nodesByKey.clear();
         return;
@@ -3782,14 +3842,18 @@
             loopContext;
 
           this.#renderNode(itemNode, itemContext, state);
+          if (!itemNode.hasAttribute("data-static"))
+            this.#scanAndLoad(itemNode);
         }
 
         nextNodesByKey.set(key, itemNode);
         orderedNodes.push(itemNode);
       });
 
-      for (const stale of loop.nodesByKey.values())
+      for (const stale of loop.nodesByKey.values()) {
+        this.#cleanupSubtree(stale, state);
         stale.remove();
+      }
 
       let anchor = loop.element;
 
@@ -3962,6 +4026,79 @@
               ),
             );
             element.style.display = visible ? "" : "none";
+          }
+
+          if (element.hasAttribute("data-live")) {
+            if (!element.hasAttribute("aria-live")) {
+              const politeness =
+                element.getAttribute("data-live")?.trim()
+                || "polite";
+              element.setAttribute("aria-live", politeness);
+              element.setAttribute("aria-atomic", "true");
+            }
+          }
+
+          const component = state?.element || null;
+
+          if (
+            component
+            && element.hasAttribute("data-roving")
+            && !element.__teRovingBound
+          ) {
+            element.__teRovingBound = true;
+            const selector = element
+              .getAttribute("data-roving")
+              ?.trim();
+            this.#bindRovingEl(
+              component,
+              element,
+              selector,
+            );
+          }
+
+          if (
+            component
+            && state
+            && element.hasAttribute("data-overlay")
+          ) {
+            const openExpr =
+              element.getAttribute("data-open")?.trim()
+              || null;
+            if (openExpr) {
+              if (!element.__teOverlaySpec) {
+                element.__teOverlaySpec =
+                  this.#parseOverlaySpec(
+                    element.getAttribute("data-overlay"),
+                  );
+              }
+              const isOpen = Boolean(
+                this.#eval(openExpr, context),
+              );
+              if (isOpen) {
+                this.#openOverlayEl(
+                  component,
+                  state,
+                  element,
+                  element.__teOverlaySpec,
+                );
+              } else {
+                this.#closeOverlayEl(state, element);
+              }
+            }
+          }
+
+          if (
+            state
+            && element.hasAttribute("data-focus-trap")
+          ) {
+            const trapExpr =
+              element
+                .getAttribute("data-focus-trap")
+                ?.trim() || "true";
+            const active = Boolean(
+              this.#eval(trapExpr, context),
+            );
+            this.#setFocusTrap(state, element, active);
           }
 
           const modelAttr = this.#findModelAttr(element);
